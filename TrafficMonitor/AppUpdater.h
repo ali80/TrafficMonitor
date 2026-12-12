@@ -11,6 +11,8 @@
 //  <full_x64><url>https://github.com/OWNER/REPO/releases/download/...zip</url><sha256>...</sha256></full_x64>
 //  <lite_x64>...</lite_x64> <full_x86>...</full_x86> <lite_x86>...</lite_x86> ...
 //</update>
+//update.xml 必须带有签名：同一发行版中的 update.xml.sig 是用项目私钥对 update.xml 原始字节的 RSA-PSS/SHA-256 签名，
+//程序使用内置的公钥（AppUpdater.cpp 中的 UPDATE_SIGNING_PUBLIC_KEYS）校验，签名缺失或无效时视为检查失败（见 docs/release-signing.md）。
 //安装时下载对应的zip包，校验SHA256，解压后替换程序目录中的文件（正在使用的文件先重命名为 *.tmupdate-old），然后重启程序。
 class CAppUpdater
 {
@@ -32,11 +34,16 @@ public:
 
     //update.xml的地址
     static std::wstring GetUpdateInfoUrl();
+    //update.xml签名（update.xml.sig）的地址
+    static std::wstring GetUpdateSignatureUrl();
     //发行版页面的地址
     static std::wstring GetReleasesPageUrl();
 
-    //获取最新版本的信息。成功返回true
+    //获取最新版本的信息（下载update.xml和update.xml.sig，签名校验通过后才解析）。成功返回true
     static bool FetchLatest(UpdateInfo& info, std::wstring& error);
+
+    //使用内置公钥校验update.xml原始字节的签名（RSA-PSS，SHA-256，盐长度32）。校验通过返回true
+    static bool VerifyUpdateInfoSignature(const std::string& data, const std::string& signature, std::wstring& error);
 
     //解析update.xml的内容。成功返回true
     static bool ParseUpdateInfo(const std::wstring& xml, UpdateInfo& info, std::wstring& error);
