@@ -29,10 +29,17 @@ static const size_t MAX_PACKAGE_SIZE = 300 * 1024 * 1024;           //更新包�
 // See docs/release-signing.md: paste the PEM public key ("-----BEGIN PUBLIC KEY-----") here as C string literals, one per line.
 static const char* const UPDATE_SIGNING_PUBLIC_KEYS[] =
 {
-    // >>>>> PLACEHOLDER: replace this whole string with the real public key (see docs/release-signing.md). <<<<<
-    // Until it is replaced, every update check fails with "no update signing key is configured".
+    // Project update signing key (RSA 3072), added 2026-12-13. Private key: GitHub secret UPDATE_SIGNING_KEY.
     "-----BEGIN PUBLIC KEY-----\n"
-    "REPLACE_WITH_UPDATE_SIGNING_PUBLIC_KEY\n"
+    "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAt7fxqJohGb0u6QWqs04U\n"
+    "hhWyzCVsD4ZCf27UIC46I9/aT7e+glucO9n5bYzgude4yMPB6o+QSxYg6e9DEwKO\n"
+    "t68BB/HuMc/InGhMxCGK+aJP6ksj/0TY7TdityJyj9x/c7tZWPuBmOueSIYrCNzm\n"
+    "yW4pia4mxq/Nl7EzX7o1s7swggVLmWCg9Mxqxs1Vsn/pUZYQNoCF8L0ANndnvfi1\n"
+    "CNNH948Qtc7S5XRedZucrROCbEP+v+37YnrzdUD5Pj5WIqgU8D8Wvptffp0SzYfK\n"
+    "MmIBKMHysDz5Qv7WE6K8uguJ84z+f0DVFBcipJ7hyfXxny2DX03xS2ouEosNzAwd\n"
+    "KzmEbmYtsnbas+fp/a0Fmg/XfcSNPxVQmxzYut0pP3NklZzAZtJQfxr3Z6M1qFUe\n"
+    "L4SX6OeiZMR1zZZe13bWCLCDB9lq8vKg2+JzArpRsaSpKiUwhKqikJeygtfD8zoH\n"
+    "Eb2+ZuUQHS7Ui8n4XP7VCztGb+ckjQwQj7c8LyEVnQYpAgMBAAE=\n"
     "-----END PUBLIC KEY-----\n",
 };
 
