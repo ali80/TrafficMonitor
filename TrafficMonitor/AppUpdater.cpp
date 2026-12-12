@@ -5,14 +5,38 @@
 #include <filesystem>
 #include <memory>
 #include <bcrypt.h>
+#include <wincrypt.h>
 #pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "crypt32.lib")
 
 namespace fs = std::filesystem;
 
 const wchar_t* CAppUpdater::OLD_FILE_SUFFIX = L".tmupdate-old";
 
 static const size_t MAX_UPDATE_INFO_SIZE = 1024 * 1024;             //update.xml最大1MB
+static const size_t MAX_SIGNATURE_SIZE = 4096;                      //update.xml.sig最大4KB
 static const size_t MAX_PACKAGE_SIZE = 300 * 1024 * 1024;           //更新包最大300MB
+
+///////////////////////////////////////////////////////////////////////////////////
+// update.xml 签名公钥
+//
+// CI 使用仓库机密 UPDATE_SIGNING_KEY 中的 RSA 私钥，以 RSA-PSS / SHA-256（盐长度32字节）对 update.xml 的原始字节签名，
+// 并把签名作为发行版附件 update.xml.sig 上传。程序只接受能用下面任意一个公钥验证通过的 update.xml。
+// 生成密钥对以及替换此处公钥的方法见 docs/release-signing.md。
+// 可以同时列出多个公钥（例如更换密钥期间），任意一个验证通过即可。
+//
+// The public key(s) that update.xml must be signed with (RSA-PSS, SHA-256, 32-byte salt).
+// See docs/release-signing.md: paste the PEM public key ("-----BEGIN PUBLIC KEY-----") here as C string literals, one per line.
+static const char* const UPDATE_SIGNING_PUBLIC_KEYS[] =
+{
+    // >>>>> PLACEHOLDER: replace this whole string with the real public key (see docs/release-signing.md). <<<<<
+    // Until it is replaced, every update check fails with "no update signing key is configured".
+    "-----BEGIN PUBLIC KEY-----\n"
+    "REPLACE_WITH_UPDATE_SIGNING_PUBLIC_KEY\n"
+    "-----END PUBLIC KEY-----\n",
+};
+
+static const char* const PLACEHOLDER_KEY_MARKER = "REPLACE_WITH_UPDATE_SIGNING_PUBLIC_KEY";
 
 ///////////////////////////////////////////////////////////////////////////////////
 // 版本号
@@ -85,6 +109,11 @@ std::wstring CAppUpdater::GetUpdateInfoUrl()
 {
     //GitHub会把 releases/latest/download/<文件名> 重定向到最新发行版中的同名文件
     return std::wstring(L"https://github.com/") + UPDATE_GITHUB_REPO + L"/releases/latest/download/update.xml";
+}
+
+std::wstring CAppUpdater::GetUpdateSignatureUrl()
+{
+    return GetUpdateInfoUrl() + L".sig";
 }
 
 std::wstring CAppUpdater::GetReleasesPageUrl()
@@ -194,6 +223,119 @@ bool CAppUpdater::DownloadFile(const std::wstring& url, const std::wstring& file
 }
 
 ///////////////////////////////////////////////////////////////////////////////////
+// 签名校验
+
+//把PEM格式的RSA公钥（SubjectPublicKeyInfo，"-----BEGIN PUBLIC KEY-----"）导入为BCrypt密钥。失败返回NULL
+static BCRYPT_KEY_HANDLE ImportRsaPublicKey(BCRYPT_ALG_HANDLE hAlg, const char* pem)
+{
+    DWORD der_size = 0;
+    if (!CryptStringToBinaryA(pem, 0, CRYPT_STRING_BASE64HEADER, NULL, &der_size, NULL, NULL) || der_size == 0)
+        return NULL;
+    std::vector<BYTE> der(der_size);
+    if (!CryptStringToBinaryA(pem, 0, CRYPT_STRING_BASE64HEADER, der.data(), &der_size, NULL, NULL))
+        return NULL;
+
+    CERT_PUBLIC_KEY_INFO* key_info = nullptr;
+    DWORD key_info_size = 0;
+    if (!CryptDecodeObjectEx(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, der.data(), der_size, CRYPT_DECODE_ALLOC_FLAG, NULL, &key_info, &key_info_size))
+        return NULL;
+
+    BCRYPT_KEY_HANDLE hKey = NULL;
+    BCRYPT_RSAKEY_BLOB* blob = nullptr;
+    DWORD blob_size = 0;
+    //把PKCS#1 RSAPublicKey转换为BCRYPT_RSAPUBLIC_BLOB
+    if (key_info->Algorithm.pszObjId != nullptr && strcmp(key_info->Algorithm.pszObjId, szOID_RSA_RSA) == 0
+        && key_info->PublicKey.cUnusedBits == 0
+        && CryptDecodeObjectEx(X509_ASN_ENCODING, CNG_RSA_PUBLIC_KEY_BLOB, key_info->PublicKey.pbData, key_info->PublicKey.cbData,
+            CRYPT_DECODE_ALLOC_FLAG, NULL, &blob, &blob_size))
+    {
+        //不接受小于2048位的密钥
+        if (blob_size >= sizeof(BCRYPT_RSAKEY_BLOB) && blob->Magic == BCRYPT_RSAPUBLIC_MAGIC && blob->BitLength >= 2048)
+        {
+            if (!BCRYPT_SUCCESS(BCryptImportKeyPair(hAlg, NULL, BCRYPT_RSAPUBLIC_BLOB, &hKey, reinterpret_cast<PUCHAR>(blob), blob_size, 0)))
+                hKey = NULL;
+        }
+        LocalFree(blob);
+    }
+    LocalFree(key_info);
+    return hKey;
+}
+
+static bool Sha256(const std::string& data, BYTE(&hash)[32])
+{
+    bool succeed = false;
+    BCRYPT_ALG_HANDLE hAlg = NULL;
+    BCRYPT_HASH_HANDLE hHash = NULL;
+    if (BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, NULL, 0))
+        && BCRYPT_SUCCESS(BCryptCreateHash(hAlg, &hHash, NULL, 0, NULL, 0, 0))
+        && BCRYPT_SUCCESS(BCryptHashData(hHash, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())), static_cast<ULONG>(data.size()), 0))
+        && BCRYPT_SUCCESS(BCryptFinishHash(hHash, hash, sizeof(hash), 0)))
+    {
+        succeed = true;
+    }
+    if (hHash)
+        BCryptDestroyHash(hHash);
+    if (hAlg)
+        BCryptCloseAlgorithmProvider(hAlg, 0);
+    return succeed;
+}
+
+bool CAppUpdater::VerifyUpdateInfoSignature(const std::string& data, const std::string& signature, std::wstring& error)
+{
+    if (data.empty() || data.size() > MAX_UPDATE_INFO_SIZE || signature.empty() || signature.size() > MAX_SIGNATURE_SIZE)
+    {
+        error = L"The update information has an invalid signature.";
+        return false;
+    }
+    BYTE hash[32]{};
+    if (!Sha256(data, hash))
+    {
+        error = L"Failed to verify the update signature (hash).";
+        return false;
+    }
+    BCRYPT_ALG_HANDLE hAlg = NULL;
+    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_RSA_ALGORITHM, NULL, 0)))
+    {
+        error = L"Failed to verify the update signature (RSA provider).";
+        return false;
+    }
+
+    int configured_keys = 0;
+    int usable_keys = 0;
+    bool verified = false;
+    for (const char* pem : UPDATE_SIGNING_PUBLIC_KEYS)
+    {
+        if (strstr(pem, PLACEHOLDER_KEY_MARKER) != nullptr)
+            continue;
+        configured_keys++;
+        BCRYPT_KEY_HANDLE hKey = ImportRsaPublicKey(hAlg, pem);
+        if (hKey == NULL)
+            continue;
+        usable_keys++;
+        BCRYPT_PSS_PADDING_INFO padding{ BCRYPT_SHA256_ALGORITHM, 32 };
+        NTSTATUS status = BCryptVerifySignature(hKey, &padding, hash, sizeof(hash),
+            reinterpret_cast<PUCHAR>(const_cast<char*>(signature.data())), static_cast<ULONG>(signature.size()), BCRYPT_PAD_PSS);
+        BCryptDestroyKey(hKey);
+        if (BCRYPT_SUCCESS(status))
+        {
+            verified = true;
+            break;
+        }
+    }
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+
+    if (verified)
+        return true;
+    if (configured_keys == 0)
+        error = L"No update signing key is configured in this build (see docs/release-signing.md).";
+    else if (usable_keys == 0)
+        error = L"The update signing key in this build is invalid.";
+    else
+        error = L"The update information has an invalid signature.";
+    return false;
+}
+
+///////////////////////////////////////////////////////////////////////////////////
 // 更新信息
 
 bool CAppUpdater::ParseUpdateInfo(const std::wstring& xml_content, UpdateInfo& info, std::wstring& error)
@@ -262,6 +404,18 @@ bool CAppUpdater::FetchLatest(UpdateInfo& info, std::wstring& error)
     {
         return false;
     }
+    std::string signature;
+    if (!HttpGet(GetUpdateSignatureUrl(), MAX_SIGNATURE_SIZE, [&](const char* data, UINT size) {
+        signature.append(data, size);
+        return true;
+    }, error))
+    {
+        error = L"Cannot download the update signature: " + error;
+        return false;
+    }
+    //先校验签名，校验通过后才解析内容。签名针对update.xml的原始字节
+    if (!VerifyUpdateInfoSignature(content, signature, error))
+        return false;
     std::wstring xml = CCommon::StrToUnicode(content.c_str(), true);
     return ParseUpdateInfo(xml, info, error);
 }

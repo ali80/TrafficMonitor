@@ -5,6 +5,8 @@ name: Build and Release
 #   - one zip per edition (full/lite x x64/x86, lite arm64ec)
 #   - update.xml, which the in-app updater reads from
 #     https://github.com/<owner>/<repo>/releases/latest/download/update.xml
+#   - update.xml.sig, an RSA-PSS/SHA-256 signature of update.xml made with the UPDATE_SIGNING_KEY
+#     repository secret; the app only accepts update.xml with a valid signature (docs/release-signing.md)
 # The tag must match VERSION in TrafficMonitor/stdafx.h (without the leading "v").
 
 on:
@@ -128,7 +130,12 @@ jobs:
 
     - name: Check version and generate update.xml
       shell: pwsh
+      env:
+        UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
       run: |
+        # Without the signing key the release would be rejected by the app, so do not publish one
+        if (-not $env:UPDATE_SIGNING_KEY) { throw "The UPDATE_SIGNING_KEY secret is not set (see docs/release-signing.md)" }
+
         $tag = "${{ github.ref_name }}"
         $version = (Select-String -Path TrafficMonitor/stdafx.h -Pattern '#define VERSION L"([^"]+)"').Matches[0].Groups[1].Value
         if ($tag -ne "v$version") { throw "Tag $tag does not match VERSION $version in TrafficMonitor/stdafx.h" }
@@ -157,6 +164,38 @@ jobs:
         $xml += "</update>`n"
         [System.IO.File]::WriteAllText("$PWD/dist/update.xml", $xml, (New-Object System.Text.UTF8Encoding($false)))
         Get-Content dist/update.xml
+
+        # Sign the exact bytes of update.xml: RSA-PSS, SHA-256, MGF1-SHA-256, 32-byte salt (.NET's RSASignaturePadding.Pss).
+        # The app downloads update.xml.sig from the same release and verifies it with BCrypt before parsing update.xml.
+        $bytes = [System.IO.File]::ReadAllBytes("$PWD/dist/update.xml")
+        $sha256 = [System.Security.Cryptography.HashAlgorithmName]::SHA256
+        $pss = [System.Security.Cryptography.RSASignaturePadding]::Pss
+        $rsa = [System.Security.Cryptography.RSA]::Create()
+        try { $rsa.ImportFromPem($env:UPDATE_SIGNING_KEY) } catch { throw "UPDATE_SIGNING_KEY is not a PEM RSA private key" }
+        if ($rsa.KeySize -lt 2048) { throw "UPDATE_SIGNING_KEY must be at least 2048 bits (the app rejects smaller keys)" }
+        $sig = $rsa.SignData($bytes, $sha256, $pss)
+        $rsa.Dispose()
+        [System.IO.File]::WriteAllBytes("$PWD/dist/update.xml.sig", $sig)
+
+        # Check the signature against the public key(s) embedded in AppUpdater.cpp (UPDATE_SIGNING_PUBLIC_KEYS),
+        # so a release the app would reject is never published
+        $src = Get-Content TrafficMonitor/AppUpdater.cpp -Raw
+        if ($src -notmatch '(?s)UPDATE_SIGNING_PUBLIC_KEYS\[\]\s*=\s*\{(.*?)\};') { throw "UPDATE_SIGNING_PUBLIC_KEYS not found in AppUpdater.cpp" }
+        $block = $Matches[1] -replace '(?m)^\s*//.*$', ''
+        $literals = ([regex]::Matches($block, '"([^"]*)"') | ForEach-Object { $_.Groups[1].Value }) -join ''
+        $literals = $literals -replace '\\n', "`n"
+        $keys = [regex]::Matches($literals, '(?s)-----BEGIN PUBLIC KEY-----.*?-----END PUBLIC KEY-----') | ForEach-Object { $_.Value } |
+          Where-Object { $_ -notmatch 'REPLACE_WITH_UPDATE_SIGNING_PUBLIC_KEY' }
+        if (-not $keys) { throw "AppUpdater.cpp still has the placeholder update signing public key (see docs/release-signing.md)" }
+        $verified = $false
+        foreach ($pem in $keys) {
+          $pub = [System.Security.Cryptography.RSA]::Create()
+          $pub.ImportFromPem($pem)
+          if ($pub.VerifyData($bytes, $sig, $sha256, $pss)) { $verified = $true }
+          $pub.Dispose()
+        }
+        if (-not $verified) { throw "update.xml.sig does not verify with any public key in AppUpdater.cpp: UPDATE_SIGNING_KEY does not match UPDATE_SIGNING_PUBLIC_KEYS" }
+        Write-Host "update.xml signed ($($sig.Length) bytes) and verified against AppUpdater.cpp"
 
     - name: Create release
       shell: pwsh
