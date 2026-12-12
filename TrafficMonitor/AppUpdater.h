@@ -44,8 +44,9 @@ public:
     //下载、校验并安装更新包到程序目录。成功后需要重启程序
     static bool DownloadAndInstall(const UpdateInfo& info, const std::wstring& module_dir, std::wstring& error);
 
-    //删除上次更新留下的 *.tmupdate-old 文件
-    static void CleanupAfterUpdate(const std::wstring& module_dir);
+    //程序启动时调用：如果上次更新的文件替换过程被中断（例如关机），恢复旧文件并返回true；
+    //否则删除上次更新留下的 *.tmupdate-old 等临时文件，返回false
+    static bool RecoverOrCleanupUpdate(const std::wstring& module_dir);
 
     //程序目录是否可以写入（安装更新需要）
     static bool IsDirectoryWritable(const std::wstring& dir);

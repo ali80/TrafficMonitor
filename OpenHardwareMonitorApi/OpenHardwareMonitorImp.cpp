@@ -46,6 +46,18 @@ namespace OpenHardwareMonitorApi
         return error_message;
     }
 
+    bool IsPawnIoInstalled()
+    {
+        try
+        {
+            return LibreHardwareMonitor::PawnIo::PawnIo::IsInstalled;
+        }
+        catch (System::Exception^)
+        {
+            return true;    //无法判断时不提示
+        }
+    }
+
     float COpenHardwareMonitor::CpuTemperature()
     {
         return m_cpu_temperature;

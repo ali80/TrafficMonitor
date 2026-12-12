@@ -71,7 +71,7 @@ void CTrafficMonitorApp::LoadConfig()
 
     //常规设置
     m_general_data.check_update_when_start = ini.GetBool(_T("general"), _T("check_update_when_start"), true);
-    m_skip_update_version = ini.GetString(_T("general"), _T("skip_update_version"), L"");
+    SetSkipUpdateVersion(ini.GetString(_T("general"), _T("skip_update_version"), L""));
     //m_general_data.allow_skin_cover_font = ini.GetBool(_T("general"), _T("allow_skin_cover_font"), true);
     //m_general_data.allow_skin_cover_text = ini.GetBool(_T("general"), _T("allow_skin_cover_text"), true);
     m_general_data.show_all_interface = ini.GetBool(L"general", L"show_all_interface", false);
@@ -289,6 +289,7 @@ void CTrafficMonitorApp::LoadConfig()
     m_last_light_mode = ini.GetBool(L"other", L"last_light_mode", CWindowsSettingHelper::IsWindows10LightTheme());
     m_show_mouse_panetrate_tip = ini.GetBool(L"other", L"show_mouse_panetrate_tip", true);
     m_show_dot_net_notinstalled_tip = ini.GetBool(L"other", L"show_dot_net_notinstalled_tip", true);
+    m_show_pawnio_not_installed_tip = ini.GetBool(L"other", L"show_pawnio_not_installed_tip", true);
 }
 
 void CTrafficMonitorApp::SaveConfig()
@@ -297,7 +298,7 @@ void CTrafficMonitorApp::SaveConfig()
 
     //常规设置
     ini.WriteBool(_T("general"), _T("check_update_when_start"), m_general_data.check_update_when_start);
-    ini.WriteString(_T("general"), _T("skip_update_version"), m_skip_update_version);
+    ini.WriteString(_T("general"), _T("skip_update_version"), GetSkipUpdateVersion());
     //ini.WriteBool(_T("general"), _T("allow_skin_cover_font"), m_general_data.allow_skin_cover_font);
     //ini.WriteBool(_T("general"), _T("allow_skin_cover_text"), m_general_data.allow_skin_cover_text);
     ini.WriteString(_T("general"), _T("language"), m_general_data.language.toConfigString());
@@ -443,6 +444,7 @@ void CTrafficMonitorApp::SaveConfig()
     ini.WriteBool(_T("other"), _T("last_light_mode"), m_last_light_mode);
     ini.WriteBool(_T("other"), _T("show_mouse_panetrate_tip"), m_show_mouse_panetrate_tip);
     ini.WriteBool(_T("other"), _T("show_dot_net_notinstalled_tip"), m_show_dot_net_notinstalled_tip);
+    ini.WriteBool(_T("other"), _T("show_pawnio_not_installed_tip"), m_show_pawnio_not_installed_tip);
 
     ini.WriteString(L"config", L"plugin_disabled", m_cfg_data.plugin_disabled.ToString());
 
@@ -536,9 +538,13 @@ void CTrafficMonitorApp::DPIFromWindow(CWnd* pWnd)
 
 void CTrafficMonitorApp::CheckUpdate(bool manual)
 {
-    if (m_checking_update)      //如果还在检查更新，则直接返回
+    //如果还在检查更新，则直接返回。如果这次是手动检查，则在正在进行的检查完成后按手动检查显示结果
+    if (m_checking_update.exchange(true))
+    {
+        if (manual)
+            m_manual_check_requested = true;
         return;
-    CFlagLocker update_locker(m_checking_update);
+    }
 
     CAppUpdater::UpdateInfo info;
     std::wstring error;
@@ -552,7 +558,7 @@ void CTrafficMonitorApp::CheckUpdate(bool manual)
     else if (CAppUpdater::CompareVersion(info.version, VERSION) > 0)
     {
         //自动检查时，跳过用户选择忽略的版本；手动检查时总是提示
-        if (!manual && CAppUpdater::CompareVersion(info.version, m_skip_update_version) == 0)
+        if (!manual && CAppUpdater::CompareVersion(info.version, GetSkipUpdateVersion()) == 0)
             result = UCR_SKIPPED;
         else
             result = UCR_AVAILABLE;
@@ -563,10 +569,19 @@ void CTrafficMonitorApp::CheckUpdate(bool manual)
     }
 
     {
+        //检查失败时保留上一次成功获取的信息（更新对话框或通知可能仍在使用它）
         CSingleLock sync(&m_update_critical, TRUE);
-        m_update_info = info;
+        if (result != UCR_FAILED)
+            m_update_info = info;
         m_update_error = error;
     }
+    if (m_manual_check_requested.exchange(false))
+    {
+        manual = true;
+        if (result == UCR_SKIPPED)
+            result = UCR_AVAILABLE;
+    }
+    m_checking_update = false;
 
     //通知主窗口（在主线程中显示提示，不在后台线程中弹出对话框）
     CWnd* pMainWnd = m_pMainWnd;
@@ -611,17 +626,36 @@ std::wstring CTrafficMonitorApp::GetUpdateInstallError()
     return m_update_install_error;
 }
 
-void CTrafficMonitorApp::InstallUpdateInThread()
+void CTrafficMonitorApp::InstallUpdateInThread(const CAppUpdater::UpdateInfo& info)
 {
-    if (m_installing_update)
+    if (m_installing_update.exchange(true))
         return;
-    m_installing_update = true;
+    {
+        CSingleLock sync(&m_update_critical, TRUE);
+        m_update_to_install = info;
+    }
     AfxBeginThread(InstallUpdateThreadFunc, nullptr);
+}
+
+std::wstring CTrafficMonitorApp::GetSkipUpdateVersion()
+{
+    CSingleLock sync(&m_update_critical, TRUE);
+    return m_skip_update_version;
+}
+
+void CTrafficMonitorApp::SetSkipUpdateVersion(const std::wstring& version)
+{
+    CSingleLock sync(&m_update_critical, TRUE);
+    m_skip_update_version = version;
 }
 
 UINT CTrafficMonitorApp::InstallUpdateThreadFunc(LPVOID lpParam)
 {
-    CAppUpdater::UpdateInfo info = theApp.GetLatestUpdateInfo();
+    CAppUpdater::UpdateInfo info;
+    {
+        CSingleLock sync(&theApp.m_update_critical, TRUE);
+        info = theApp.m_update_to_install;
+    }
     std::wstring error;
     bool succeed = CAppUpdater::DownloadAndInstall(info, theApp.m_module_dir, error);
     {
@@ -643,22 +677,56 @@ UINT CTrafficMonitorApp::InstallUpdateThreadFunc(LPVOID lpParam)
     return 0;
 }
 
+#ifndef WITHOUT_TEMPERATURE
+//OpenHardwareMonitorApi.dll是延迟加载的。如果它（或.NET运行时）无法加载，在第一次调用时会产生SEH异常，
+//这里捕获这个异常，使程序在没有硬件监控的情况下仍然可以正常运行（以前这种情况下程序根本无法启动）
+static void CreateHardwareMonitorImpl(std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor>* monitor, std::wstring* error)
+{
+    *monitor = OpenHardwareMonitorApi::CreateInstance();
+    if (*monitor == nullptr)
+        *error = OpenHardwareMonitorApi::GetErrorMessage();
+}
+
+static bool CreateHardwareMonitorSafe(std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor>* monitor, std::wstring* error)
+{
+    __try
+    {
+        CreateHardwareMonitorImpl(monitor, error);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+#endif
+
 UINT CTrafficMonitorApp::InitOpenHardwareMonitorLibThreadFunc(LPVOID lpParam)
 {
 #ifndef WITHOUT_TEMPERATURE
     CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
-    theApp.m_pMonitor = OpenHardwareMonitorApi::CreateInstance();
+    std::wstring error_detail;
+    if (!CreateHardwareMonitorSafe(&theApp.m_pMonitor, &error_detail))
+    {
+        theApp.m_pMonitor = nullptr;
+        error_detail = L"OpenHardwareMonitorApi.dll or one of its dependencies could not be loaded.";
+    }
     if (theApp.m_pMonitor == nullptr)
     {
         //不要在后台线程中弹出模态对话框（没有父窗口，开机时常常被其他窗口遮挡）。改为通过通知区气泡提示，并写入日志
         std::wstring error_info = CCommon::LoadText(IDS_HARDWARE_MONITOR_INIT_FAILED).GetString();
-        std::wstring error_detail = OpenHardwareMonitorApi::GetErrorMessage();
         if (!error_detail.empty())
         {
             error_info += L"\r\n";
             error_info += error_detail;
         }
         theApp.AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR).GetString(), error_info);
+    }
+    else if (theApp.m_general_data.IsHardwareEnable(HI_CPU) && theApp.m_show_pawnio_not_installed_tip && !OpenHardwareMonitorApi::IsPawnIoInstalled())
+    {
+        //LibreHardwareMonitor需要PawnIO驱动才能读取CPU温度。提示一次，点击通知打开PawnIO的网站
+        theApp.m_show_pawnio_not_installed_tip = false;
+        theApp.AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR).GetString(), CCommon::LoadText(IDS_PAWNIO_NOT_INSTALLED).GetString(), L"https://pawnio.eu/");
     }
     //设置硬件监控的启用状态
     theApp.UpdateOpenHardwareMonitorEnableState();
@@ -912,10 +980,28 @@ static bool ProcessHasVisibleWindow(DWORD pid)
 
 bool CTrafficMonitorApp::AcquireSingleInstance(HANDLE hMutex, bool wait_for_exit)
 {
-    //由重启或更新流程启动：等待旧实例退出
+    //由重启或更新流程启动：等待旧实例（命令行中给出了它的进程ID）退出
     if (wait_for_exit)
     {
-        if (IsMutexAcquired(WaitForSingleObject(hMutex, 20000)))
+        std::wstring cmd_line{ m_lpCmdLine != nullptr ? m_lpCmdLine : L"" };
+        size_t pos = cmd_line.find(L"--wait-for-exit=");
+        DWORD old_pid = (pos != std::wstring::npos ? wcstoul(cmd_line.c_str() + pos + 16, nullptr, 10) : 0);
+        if (old_pid != 0 && old_pid != GetCurrentProcessId())
+        {
+            HANDLE hOld = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, old_pid);
+            if (hOld != NULL)
+            {
+                //旧进程是主动请求重启的，如果它30秒内仍未退出（例如卡在退出过程中），直接结束它
+                if (WaitForSingleObject(hOld, 30000) == WAIT_TIMEOUT && IsSamePath(GetProcessImagePath(hOld), m_module_path))
+                {
+                    CCommon::WriteLog(_T("The previous instance did not exit after a restart request. It will be terminated."), m_log_path.c_str());
+                    TerminateProcess(hOld, 0);
+                    WaitForSingleObject(hOld, 5000);
+                }
+                CloseHandle(hOld);
+            }
+        }
+        if (IsMutexAcquired(WaitForSingleObject(hMutex, 10000)))
             return true;
     }
 
@@ -1004,34 +1090,34 @@ bool CTrafficMonitorApp::AcquireSingleInstance(HANDLE hMutex, bool wait_for_exit
     return false;
 }
 
-void CTrafficMonitorApp::AddUserNotice(const std::wstring& title, const std::wstring& message)
+void CTrafficMonitorApp::AddUserNotice(const std::wstring& title, const std::wstring& message, const std::wstring& url)
 {
     CCommon::WriteLog((title + L": " + message).c_str(), m_log_path.c_str());
     CSingleLock sync(&m_notice_critical, TRUE);
-    m_user_notices.emplace_back(title, message);
+    if (m_user_notices.size() < 20)
+        m_user_notices.push_back(UserNotice{ title, message, url });
 }
 
-bool CTrafficMonitorApp::PopUserNotice(std::wstring& title, std::wstring& message)
+bool CTrafficMonitorApp::PopUserNotice(UserNotice& notice)
 {
     CSingleLock sync(&m_notice_critical, TRUE);
     if (m_user_notices.empty())
         return false;
-    title = m_user_notices.front().first;
-    message = m_user_notices.front().second;
+    notice = m_user_notices.front();
     m_user_notices.pop_front();
     return true;
 }
 
-void CTrafficMonitorApp::RequeueUserNotice(const std::wstring& title, const std::wstring& message)
+void CTrafficMonitorApp::RequeueUserNotice(const UserNotice& notice)
 {
     CSingleLock sync(&m_notice_critical, TRUE);
     if (m_user_notices.size() < 20)
-        m_user_notices.emplace_front(title, message);
+        m_user_notices.push_front(notice);
 }
 
 void CTrafficMonitorApp::RestartApplication(const std::wstring& extra_args)
 {
-    std::wstring args = L"--wait-for-exit";
+    std::wstring args = L"--wait-for-exit=" + std::to_wstring(GetCurrentProcessId());
     if (!extra_args.empty())
     {
         args += L' ';
@@ -1324,6 +1410,13 @@ BOOL CTrafficMonitorApp::InitInstance()
         }
     }
 
+    //检查上次更新：如果文件替换过程被中断则恢复旧文件，否则删除更新留下的临时文件。
+    //必须在加载插件和硬件监控库（延迟加载）之前进行，否则这些文件正在使用，无法替换
+    if (CAppUpdater::RecoverOrCleanupUpdate(m_module_dir))
+        AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR).GetString(), CCommon::LoadText(IDS_UPDATE_ROLLED_BACK).GetString());
+    else if (cmd_line.find(L"--updated") != std::wstring::npos)
+        AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR).GetString(), CCommon::LoadTextFormat(IDS_UPDATE_INSTALLED, { VERSION }).GetString());
+
     //初始化GDI+
     Gdiplus::GdiplusStartupInput gdiplusStartupInput;
     GdiplusStartup(&m_gdiplusToken, &gdiplusStartupInput, NULL);
@@ -1382,22 +1475,17 @@ BOOL CTrafficMonitorApp::InitInstance()
     //启动时检查更新改为在主窗口创建后由主窗口的定时器发起（见CTrafficMonitorDlg::OnTimer），避免开机时网络还未就绪，
     //并确保检查结果可以发送到主窗口
 
-    //删除上次更新留下的旧文件
-    CAppUpdater::CleanupAfterUpdate(m_module_dir);
-    if (cmd_line.find(L"--updated") != std::wstring::npos)
-        AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR).GetString(), CCommon::LoadTextFormat(IDS_UPDATE_INSTALLED, { VERSION }).GetString());
 
 #ifndef WITHOUT_TEMPERATURE
-    //检测是否安装.net framework 4.5
+    //检测是否安装.net framework 4.7.2
     if (!CWindowsSettingHelper::IsDotNetFramework4Point5Installed())
     {
+        //不在启动时弹出模态对话框（会阻塞启动），改为显示一次通知，点击通知打开下载页面
         if (theApp.m_show_dot_net_notinstalled_tip)
         {
-            if (AfxMessageBox(CCommon::LoadText(IDS_DOTNET_NOT_INSTALLED_TIP), MB_OKCANCEL | MB_ICONWARNING) == IDCANCEL)       //点击“取消”不再提示
-            {
-                theApp.m_show_dot_net_notinstalled_tip = false;
-                SaveConfig();
-            }
+            AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR).GetString(), CCommon::LoadText(IDS_DOTNET_472_REQUIRED).GetString(),
+                L"https://dotnet.microsoft.com/download/dotnet-framework/net48");
+            theApp.m_show_dot_net_notinstalled_tip = false;
         }
     }
     else

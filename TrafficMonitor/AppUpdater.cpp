@@ -71,10 +71,10 @@ std::wstring CAppUpdater::GetPackageTag()
 #else
     tag = L"full_";
 #endif
-#ifdef _M_X64
-    tag += L"x64";
-#elif defined _M_ARM64EC
+#if defined _M_ARM64EC     //ARM64EC同时定义了_M_X64，必须先判断
     tag += L"arm64ec";
+#elif defined _M_X64
+    tag += L"x64";
 #else
     tag += L"x86";
 #endif
@@ -119,6 +119,12 @@ static bool HttpGet(const std::wstring& url, size_t max_size, const std::functio
         session.SetOption(INTERNET_OPTION_SEND_TIMEOUT, 15000);
         session.SetOption(INTERNET_OPTION_RECEIVE_TIMEOUT, 30000);
         pFile = session.OpenURL(url.c_str(), 1, INTERNET_FLAG_TRANSFER_BINARY | INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_SECURE);
+        if (pFile == nullptr)
+        {
+            error = L"Cannot open " + url;
+            session.Close();
+            return false;
+        }
         CHttpFile* pHttpFile = DYNAMIC_DOWNCAST(CHttpFile, pFile);
         DWORD status_code = 0;
         if (pHttpFile != nullptr)
@@ -233,10 +239,14 @@ bool CAppUpdater::ParseUpdateInfo(const std::wstring& xml_content, UpdateInfo& i
     if (info.release_page.empty() || _wcsnicmp(info.release_page.c_str(), release_prefix.c_str(), release_prefix.size()) != 0)
         info.release_page = GetReleasesPageUrl();
 
+    //CI生成update.xml时对内容进行了XML转义，换行写为&#10;（&amp;必须最后处理）
     CString notes = info.notes.c_str();
-    notes.Replace(L"\\n", L"\r\n");
+    notes.Replace(L"&#10;", L"\r\n");
+    notes.Replace(L"&#13;", L"");
     notes.Replace(L"&lt;", L"<");
     notes.Replace(L"&gt;", L">");
+    notes.Replace(L"&quot;", L"\"");
+    notes.Replace(L"&apos;", L"'");
     notes.Replace(L"&amp;", L"&");
     info.notes = notes.GetString();
     return true;
@@ -382,6 +392,48 @@ bool CAppUpdater::IsDirectoryWritable(const std::wstring& dir)
     return true;
 }
 
+//程序目录下用于更新的临时目录和标记文件。
+//暂存目录放在程序目录中而不是%TEMP%中：当程序安装在Program Files中时，只有管理员才能写入，
+//避免没有管理员权限的其他进程在校验之后替换更新包中的文件（完整版以管理员权限运行）
+static const wchar_t* UPDATE_STAGING_DIR = L".tmupdate";
+static const wchar_t* UPDATE_MARKER_FILE = L".tmupdate-inprogress";
+static const wchar_t* NEW_FILE_SUFFIX = L".tmupdate-new";
+
+static bool HasSuffix(const std::wstring& name, const wchar_t* suffix)
+{
+    size_t len = wcslen(suffix);
+    return name.size() > len && _wcsicmp(name.c_str() + name.size() - len, suffix) == 0;
+}
+
+//收集程序目录中（两层以内，不包括暂存目录）带有指定后缀的文件
+static std::vector<fs::path> FindFilesWithSuffix(const std::wstring& module_dir, const wchar_t* suffix)
+{
+    std::vector<fs::path> result;
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(module_dir, fs::directory_options::skip_permission_denied, ec);
+        it != fs::recursive_directory_iterator(); it.increment(ec))
+    {
+        if (ec)
+            break;
+        if (it->is_directory(ec))
+        {
+            //只检查两层以内（skins、plugins等），并跳过暂存目录
+            if (it.depth() >= 2 || _wcsicmp(it->path().filename().c_str(), UPDATE_STAGING_DIR) == 0)
+                it.disable_recursion_pending();
+            continue;
+        }
+        if (HasSuffix(it->path().filename().wstring(), suffix))
+            result.push_back(it->path());
+    }
+    return result;
+}
+
+static fs::path StripSuffix(const fs::path& path, const wchar_t* suffix)
+{
+    std::wstring str = path.wstring();
+    return fs::path(str.substr(0, str.size() - wcslen(suffix)));
+}
+
 bool CAppUpdater::DownloadAndInstall(const UpdateInfo& info, const std::wstring& module_dir, std::wstring& error)
 {
     if (info.package_url.empty() || info.package_sha256.empty())
@@ -400,34 +452,49 @@ bool CAppUpdater::DownloadAndInstall(const UpdateInfo& info, const std::wstring&
         return false;
     }
 
-    //准备临时目录
-    wchar_t temp_path[MAX_PATH]{};
-    GetTempPathW(MAX_PATH, temp_path);
-    fs::path work_dir = fs::path(temp_path) / L"TrafficMonitorUpdate";
+    //准备暂存目录。如果旧的暂存目录无法删除，不能继续（否则旧文件可能会混入）
+    fs::path work_dir = fs::path(module_dir) / UPDATE_STAGING_DIR;
     std::error_code ec;
     fs::remove_all(work_dir, ec);
+    if (ec || fs::exists(work_dir, ec))
+    {
+        error = L"Cannot clean the temporary folder: " + work_dir.wstring();
+        return false;
+    }
     fs::create_directories(work_dir / L"files", ec);
     if (ec)
     {
-        error = L"Cannot create the temporary folder.";
+        error = L"Cannot create the temporary folder: " + work_dir.wstring();
         return false;
     }
+    SetFileAttributesW(work_dir.c_str(), FILE_ATTRIBUTE_HIDDEN);
+    auto cleanup_work_dir = [&]() {
+        std::error_code ec2;
+        fs::remove_all(work_dir, ec2);
+    };
 
     //下载并校验
     std::wstring zip_path = (work_dir / L"package.zip").wstring();
     if (!DownloadFile(info.package_url, zip_path, error))
+    {
+        cleanup_work_dir();
         return false;
+    }
     std::wstring sha256 = FileSha256(zip_path);
     if (sha256.empty() || _wcsicmp(sha256.c_str(), info.package_sha256.c_str()) != 0)
     {
         error = L"The downloaded file is damaged (checksum mismatch).";
+        cleanup_work_dir();
         return false;
     }
 
     //解压
     fs::path extract_dir = work_dir / L"files";
     if (!ExtractZip(zip_path, extract_dir.wstring(), error))
+    {
+        cleanup_work_dir();
         return false;
+    }
 
     //找到包含TrafficMonitor.exe的目录（zip中可能有一层顶级目录）
     fs::path content_dir = extract_dir;
@@ -445,11 +512,12 @@ bool CAppUpdater::DownloadAndInstall(const UpdateInfo& info, const std::wstring&
         if (content_dir.empty())
         {
             error = L"The update package does not contain TrafficMonitor.exe.";
+            cleanup_work_dir();
             return false;
         }
     }
 
-    //收集需要复制的文件
+    //收集需要复制的文件。TrafficMonitor.exe放在最后替换，这样只要exe还是旧版本，就说明替换没有完成
     std::vector<fs::path> relative_files;
     for (auto it = fs::recursive_directory_iterator(content_dir, ec); it != fs::recursive_directory_iterator(); it.increment(ec))
     {
@@ -458,83 +526,107 @@ bool CAppUpdater::DownloadAndInstall(const UpdateInfo& info, const std::wstring&
         if (it->is_regular_file(ec))
         {
             fs::path rel = fs::relative(it->path(), content_dir, ec);
-            if (!ec && !rel.empty() && !IsProtectedFile(rel))
+            if (!ec && !rel.empty() && !IsProtectedFile(rel) && _wcsicmp(rel.c_str(), L"TrafficMonitor.exe") != 0)
                 relative_files.push_back(rel);
         }
     }
-    if (ec || relative_files.empty())
+    if (ec)
     {
         error = L"Failed to read the update package.";
+        cleanup_work_dir();
         return false;
     }
+    relative_files.push_back(L"TrafficMonitor.exe");
 
-    //替换文件。正在使用的文件不能覆盖，但可以重命名，因此先把旧文件重命名，再复制新文件。失败时回滚
-    struct ReplacedFile
-    {
-        std::wstring dest;
-        std::wstring old;
-        bool had_old;
-    };
-    std::vector<ReplacedFile> replaced;
-    auto rollback = [&]() {
-        for (auto it = replaced.rbegin(); it != replaced.rend(); ++it)
-        {
-            DeleteFileW(it->dest.c_str());
-            if (it->had_old)
-                MoveFileExW(it->old.c_str(), it->dest.c_str(), MOVEFILE_REPLACE_EXISTING);
-        }
-    };
     fs::path dest_root = fs::path(module_dir);
+
+    //第一步：把所有新文件复制到目标位置旁边（*.tmupdate-new）。这一步不改动任何现有文件，失败时直接删除已复制的文件
+    std::vector<fs::path> new_files;
+    auto remove_new_files = [&]() {
+        for (const auto& file : new_files)
+            DeleteFileW(file.c_str());
+    };
     for (const auto& rel : relative_files)
     {
-        fs::path src = content_dir / rel;
         fs::path dest = dest_root / rel;
         fs::create_directories(dest.parent_path(), ec);
-        ReplacedFile item{ dest.wstring(), dest.wstring() + OLD_FILE_SUFFIX, false };
+        fs::path new_file = dest.wstring() + NEW_FILE_SUFFIX;
+        if (!CopyFileW((content_dir / rel).c_str(), new_file.c_str(), FALSE))
+        {
+            error = L"Cannot copy " + new_file.wstring() + L" (error " + std::to_wstring(GetLastError()) + L").";
+            remove_new_files();
+            cleanup_work_dir();
+            return false;
+        }
+        new_files.push_back(new_file);
+    }
+    cleanup_work_dir();
+
+    //第二步：写入标记文件，然后逐个重命名替换（旧文件改名为*.tmupdate-old，新文件改名为正式名称），每个文件只需要两次重命名。
+    //如果这一步被中断（例如关机），下次启动时RecoverOrCleanupUpdate会根据是否还有*.tmupdate-new文件来回滚或完成清理
+    fs::path marker = dest_root / UPDATE_MARKER_FILE;
+    {
+        HANDLE hMarker = CreateFileW(marker.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
+        if (hMarker == INVALID_HANDLE_VALUE)
+        {
+            error = L"Cannot write to the program folder.";
+            remove_new_files();
+            return false;
+        }
+        FlushFileBuffers(hMarker);
+        CloseHandle(hMarker);
+    }
+    for (const auto& new_file : new_files)
+    {
+        fs::path dest = StripSuffix(new_file, NEW_FILE_SUFFIX);
+        std::wstring old_file = dest.wstring() + OLD_FILE_SUFFIX;
         if (fs::exists(dest, ec))
         {
-            DeleteFileW(item.old.c_str());
-            if (!MoveFileExW(item.dest.c_str(), item.old.c_str(), MOVEFILE_REPLACE_EXISTING))
+            DeleteFileW(old_file.c_str());
+            if (!MoveFileExW(dest.c_str(), old_file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             {
-                error = L"Cannot replace " + item.dest + L" (error " + std::to_wstring(GetLastError()) + L").";
-                rollback();
+                error = L"Cannot replace " + dest.wstring() + L" (error " + std::to_wstring(GetLastError()) + L").";
+                RecoverOrCleanupUpdate(module_dir);     //回滚
                 return false;
             }
-            item.had_old = true;
         }
-        replaced.push_back(item);
-        if (!CopyFileW(src.c_str(), item.dest.c_str(), FALSE))
+        if (!MoveFileExW(new_file.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         {
-            error = L"Cannot copy " + item.dest + L" (error " + std::to_wstring(GetLastError()) + L").";
-            rollback();
+            error = L"Cannot replace " + dest.wstring() + L" (error " + std::to_wstring(GetLastError()) + L").";
+            RecoverOrCleanupUpdate(module_dir);     //回滚
             return false;
         }
     }
-
-    fs::remove_all(work_dir, ec);
+    //全部替换完成
+    DeleteFileW(marker.c_str());
     return true;
 }
 
-void CAppUpdater::CleanupAfterUpdate(const std::wstring& module_dir)
+bool CAppUpdater::RecoverOrCleanupUpdate(const std::wstring& module_dir)
 {
+    bool rolled_back = false;
     std::error_code ec;
-    std::vector<fs::path> old_files;
-    for (auto it = fs::recursive_directory_iterator(module_dir, fs::directory_options::skip_permission_denied, ec);
-        it != fs::recursive_directory_iterator(); it.increment(ec))
+    fs::path marker = fs::path(module_dir) / UPDATE_MARKER_FILE;
+    std::vector<fs::path> new_files = FindFilesWithSuffix(module_dir, NEW_FILE_SUFFIX);
+    if (fs::exists(marker, ec) && !new_files.empty())
     {
-        if (ec)
-            break;
-        //只检查程序目录下两层以内的文件（skins、plugins等），避免在便携模式下遍历过多文件
-        if (it.depth() > 2)
+        //替换过程被中断：恢复旧文件
+        for (const auto& old_file : FindFilesWithSuffix(module_dir, OLD_FILE_SUFFIX))
         {
-            it.disable_recursion_pending();
-            continue;
+            fs::path dest = StripSuffix(old_file, OLD_FILE_SUFFIX);
+            MoveFileExW(old_file.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
         }
-        std::wstring name = it->path().filename().wstring();
-        size_t suffix_len = wcslen(OLD_FILE_SUFFIX);
-        if (name.size() > suffix_len && _wcsicmp(name.c_str() + name.size() - suffix_len, OLD_FILE_SUFFIX) == 0)
-            old_files.push_back(it->path());
+        rolled_back = true;
     }
-    for (const auto& file : old_files)
+    //删除未使用的新文件和旧文件（旧文件可能仍在被刚刚退出的进程使用，删除失败时下次启动再删）
+    for (const auto& file : new_files)
         DeleteFileW(file.c_str());
+    if (!rolled_back)
+    {
+        for (const auto& file : FindFilesWithSuffix(module_dir, OLD_FILE_SUFFIX))
+            DeleteFileW(file.c_str());
+    }
+    DeleteFileW(marker.c_str());
+    fs::remove_all(fs::path(module_dir) / UPDATE_STAGING_DIR, ec);
+    return rolled_back;
 }

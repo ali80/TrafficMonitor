@@ -640,6 +640,15 @@ CString CTaskBarDlg::GetMouseTipsInfo()
         CCommon::LoadText(IDS_DOWNLOAD), CCommon::KBytesToString(theApp.m_today_down_traffic / 1024u)
     );
     tip_info += temp;
+    //本月已使用的流量
+    {
+        CTrafficMonitorDlg* pMainDlg = dynamic_cast<CTrafficMonitorDlg*>(theApp.m_pMainWnd);
+        if (pMainDlg != nullptr)
+        {
+            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_TRAFFIC_USED_THIS_MONTH).GetString(), CCommon::KBytesToString(pMainDlg->GetThisMonthTraffic() / 1024u).GetString());
+            tip_info += temp;
+        }
+    }
     if (!IsItemShow(TDI_UP))
     {
         temp.Format(_T("\r\n%s: %s/s"), CCommon::LoadText(IDS_UPLOAD),

@@ -29,4 +29,6 @@ namespace OpenHardwareMonitorApi
 
     OPENHARDWAREMONITOR_API std::shared_ptr<IOpenHardwareMonitor> CreateInstance();
     OPENHARDWAREMONITOR_API std::wstring GetErrorMessage();
+    //PawnIO驱动是否已安装。LibreHardwareMonitor需要通过它读取CPU温度等信息（取代了会被Windows Defender拦截的WinRing0驱动）
+    OPENHARDWAREMONITOR_API bool IsPawnIoInstalled();
 }

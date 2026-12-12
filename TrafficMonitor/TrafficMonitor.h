@@ -23,6 +23,7 @@
 #include "PluginUpdateHelper.h"
 #include "PluginInterface.h"
 #include "AppUpdater.h"
+#include <atomic>
 
 // CTrafficMonitorApp:
 // 有关此类的实现，请参阅 TrafficMonitor.cpp
@@ -80,6 +81,7 @@ public:
     bool m_last_light_mode{};
     bool m_show_mouse_panetrate_tip{};  //是否显示开启“鼠标穿透”时的提示消息。
     bool m_show_dot_net_notinstalled_tip{};
+    bool m_show_pawnio_not_installed_tip{};    //是否提示未安装PawnIO驱动
 
     //bool m_is_windows10_fall_creator;
     CWinVersionHelper m_win_version;        //当前Windows的版本
@@ -142,13 +144,15 @@ public:
 
     //获取最近一次检查更新得到的信息
     CAppUpdater::UpdateInfo GetLatestUpdateInfo(std::wstring* error = nullptr);
-    //在后台线程中下载并安装最近一次检查到的更新，完成后向主窗口发送WM_UPDATE_INSTALL_DONE消息
-    void InstallUpdateInThread();
+    //在后台线程中下载并安装指定的更新，完成后向主窗口发送WM_UPDATE_INSTALL_DONE消息
+    void InstallUpdateInThread(const CAppUpdater::UpdateInfo& info);
     bool IsInstallingUpdate() const { return m_installing_update; }
     //获取最近一次安装更新失败的原因
     std::wstring GetUpdateInstallError();
 
-    std::wstring m_skip_update_version;     //用户选择跳过的版本
+    //用户选择跳过的版本（检查更新的线程也会读取，需要加锁）
+    std::wstring GetSkipUpdateVersion();
+    void SetSkipUpdateVersion(const std::wstring& version);
     static UINT InitOpenHardwareMonitorLibThreadFunc(LPVOID lpParam);
 
     bool SetAutoRun(bool auto_run, bool task_scheduler);
@@ -162,11 +166,18 @@ public:
     void RepairAutoRun();
 
     //添加一条需要通知用户的消息（线程安全）。消息会写入日志，并由主窗口以通知区气泡的方式显示，不会弹出模态对话框
-    void AddUserNotice(const std::wstring& title, const std::wstring& message);
+    //url不为空时，点击通知会打开这个网址
+    struct UserNotice
+    {
+        std::wstring title;
+        std::wstring message;
+        std::wstring url;
+    };
+    void AddUserNotice(const std::wstring& title, const std::wstring& message, const std::wstring& url = std::wstring());
     //取出一条待显示的通知消息，没有消息时返回false
-    bool PopUserNotice(std::wstring& title, std::wstring& message);
+    bool PopUserNotice(UserNotice& notice);
     //把一条未能显示的通知放回队列的开头
-    void RequeueUserNotice(const std::wstring& title, const std::wstring& message);
+    void RequeueUserNotice(const UserNotice& notice);
 
     //重新启动程序。新进程会等待当前进程退出后再启动
     void RestartApplication(const std::wstring& extra_args = std::wstring());
@@ -213,8 +224,11 @@ private:
     bool m_exit_when_start_by_restart_manager{ true };      //如果程序被Windows重启管理器重新启动，则退出程序
     int m_dpi{ 96 };
 
-    bool m_checking_update{ false };        //是否正在检查更新
-    bool m_installing_update{ false };      //是否正在安装更新
+    std::atomic<bool> m_checking_update{ false };        //是否正在检查更新
+    std::atomic<bool> m_manual_check_requested{ false }; //检查过程中用户又手动检查了一次，检查完成后需要按手动检查显示结果
+    std::atomic<bool> m_installing_update{ false };      //是否正在安装更新
+    std::wstring m_skip_update_version;
+    CAppUpdater::UpdateInfo m_update_to_install;
     CCriticalSection m_update_critical;
     CAppUpdater::UpdateInfo m_update_info;  //最近一次检查更新得到的信息
     std::wstring m_update_error;            //最近一次检查更新失败的原因
@@ -229,7 +243,7 @@ private:
     COLORREF m_theme_color{};
 
     CCriticalSection m_notice_critical;
-    std::deque<std::pair<std::wstring, std::wstring>> m_user_notices;   //待显示的通知（标题，内容）
+    std::deque<UserNotice> m_user_notices;   //待显示的通知
 
     //处理已有实例正在运行的情况。如果已有实例已退出、无响应或卡在退出过程中，则尝试接管并返回true；如果已有一个正常运行的实例，返回false
     bool AcquireSingleInstance(HANDLE hMutex, bool wait_for_exit);

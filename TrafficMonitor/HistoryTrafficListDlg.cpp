@@ -214,6 +214,7 @@ BEGIN_MESSAGE_MAP(CHistoryTrafficListDlg, CTabDlg)
 	ON_WM_INITMENU()
 	ON_COMMAND(ID_USE_LINEAR_SCALE, &CHistoryTrafficListDlg::OnUseLinearScale)
 	ON_COMMAND(ID_USE_LOG_SCALE, &CHistoryTrafficListDlg::OnUseLogScale)
+	ON_COMMAND(ID_EXPORT_HISTORY_CSV, &CHistoryTrafficListDlg::OnExportHistoryCsv)
     ON_WM_SIZE()
     ON_CBN_SELCHANGE(IDC_VIEW_TYPE_COMBO, &CHistoryTrafficListDlg::OnCbnSelchangeViewTypeCombo)
     ON_CBN_SELCHANGE(IDC_VIEW_SCALE_COMBO, &CHistoryTrafficListDlg::OnCbnSelchangeViewScaleCombo)
@@ -271,7 +272,19 @@ BOOL CHistoryTrafficListDlg::OnNotify(WPARAM wParam, LPARAM lParam, LRESULT* pRe
 	// TODO: 在此添加专用代码和/或调用基类
 
 	LPNMHDR lpnmhdr = (LPNMHDR)lParam;
-	if (lpnmhdr->code == NM_RCLICK)
+	//在列表中右击时，弹出“导出为CSV”菜单
+	if (lpnmhdr->code == NM_RCLICK && lpnmhdr->hwndFrom == m_history_list.GetSafeHwnd())
+	{
+		CMenu export_menu;
+		if (export_menu.CreatePopupMenu())
+		{
+			export_menu.AppendMenu(MF_STRING, ID_EXPORT_HISTORY_CSV, CCommon::LoadText(IDS_EXPORT_HISTORY_CSV));
+			CPoint menu_point;
+			GetCursorPos(&menu_point);
+			export_menu.TrackPopupMenu(TPM_RIGHTBUTTON, menu_point.x, menu_point.y, this);
+		}
+	}
+	else if (lpnmhdr->code == NM_RCLICK)
 	{
 		CPoint point;
 		GetCursorPos(&point);//获得光标的位置
@@ -354,4 +367,54 @@ void CHistoryTrafficListDlg::OnCbnSelchangeViewScaleCombo()
     // TODO: 在此添加控件通知处理程序代码
     theApp.m_cfg_data.m_use_log_scale = (m_view_scale_combo.GetCurSel() != 0);
     m_history_list.SetDrawItemRangInLogScale(theApp.m_cfg_data.m_use_log_scale);
+}
+
+
+bool CHistoryTrafficListDlg::ExportHistoryToCsv(const deque<HistoryTraffic>& history_traffics, const std::wstring& file_path)
+{
+    std::ofstream file{ file_path, std::ios::binary | std::ios::trunc };
+    if (!file.is_open())
+        return false;
+    //UTF-8 BOM，使Excel能正确识别编码
+    file << "\xEF\xBB\xBF";
+    file << "Date,Upload (bytes),Download (bytes),Total (bytes),Upload (MB),Download (MB),Total (MB)\r\n";
+    //历史记录按日期从新到旧排列，导出时按从旧到新的顺序
+    char line[256];
+    for (auto iter = history_traffics.rbegin(); iter != history_traffics.rend(); ++iter)
+    {
+        const HistoryTraffic& traffic = *iter;
+        unsigned __int64 total = traffic.kBytes() * 1024u;
+        if (traffic.mixed)
+        {
+            //不区分上传和下载的旧记录，只有总流量
+            sprintf_s(line, "%04d-%02d-%02d,,,%llu,,,%.2f\r\n", traffic.year, traffic.month, traffic.day, total, total / 1048576.0);
+        }
+        else
+        {
+            unsigned __int64 up = traffic.up_kBytes * 1024u;
+            unsigned __int64 down = traffic.down_kBytes * 1024u;
+            sprintf_s(line, "%04d-%02d-%02d,%llu,%llu,%llu,%.2f,%.2f,%.2f\r\n", traffic.year, traffic.month, traffic.day,
+                up, down, total, up / 1048576.0, down / 1048576.0, total / 1048576.0);
+        }
+        file << line;
+    }
+    file.close();
+    return !file.fail();
+}
+
+void CHistoryTrafficListDlg::OnExportHistoryCsv()
+{
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    CString default_name;
+    default_name.Format(_T("TrafficMonitor_history_%04d%02d%02d.csv"), now.wYear, now.wMonth, now.wDay);
+    CFileDialog dlg(FALSE, _T("csv"), default_name, OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST,
+        _T("CSV (*.csv)|*.csv||"), this);
+    if (dlg.DoModal() != IDOK)
+        return;
+    std::wstring path = dlg.GetPathName().GetString();
+    if (ExportHistoryToCsv(m_history_traffics, path))
+        MessageBox(CCommon::LoadTextFormat(IDS_EXPORT_HISTORY_CSV_DONE, { path }), CCommon::LoadText(IDS_TRAFFICMONITOR), MB_OK | MB_ICONINFORMATION);
+    else
+        MessageBox(CCommon::LoadTextFormat(IDS_EXPORT_HISTORY_CSV_FAILED, { path }), CCommon::LoadText(IDS_TRAFFICMONITOR), MB_OK | MB_ICONWARNING);
 }

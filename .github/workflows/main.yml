@@ -128,20 +128,18 @@ jobs:
         if ($tag -ne "v$version") { throw "Tag $tag does not match VERSION $version in TrafficMonitor/stdafx.h" }
 
         $repo = "${{ github.repository }}"
-        # Release notes: the annotated tag message, or the commit subjects since the previous tag
-        $notes = (git tag -l --format='%(contents)' $tag) -join "`n"
-        if ([string]::IsNullOrWhiteSpace($notes)) {
-          $prev = git describe --tags --abbrev=0 "$tag^" 2>$null
-          if ($prev) { $notes = (git log --format='- %s' "$prev..$tag") -join "`n" } else { $notes = "" }
-        }
+        # Release notes: commit subjects since the previous tag (all tags are fetched with fetch-depth 0)
+        $prev = git describe --tags --abbrev=0 "$tag^" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $prev) { $notes = (git log --no-merges --format='- %s' "$prev..$tag") -join "`n" } else { $notes = "" }
+        $global:LASTEXITCODE = 0
         $notes.Trim() | Out-File -FilePath notes.md -Encoding utf8
 
         function Escape([string]$s) { [System.Security.SecurityElement]::Escape($s) }
         $xml = "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<update>`n"
         $xml += "  <version>$version</version>`n"
         $xml += "  <release_page>https://github.com/$repo/releases/tag/$tag</release_page>`n"
-        # The app turns \n back into line breaks
-        $xml += "  <notes>$(Escape ($notes.Trim() -replace "`r?`n", '\n'))</notes>`n"
+        # XML-escape the notes; line breaks are written as &#10; (the app decodes both)
+        $xml += "  <notes>$((Escape $notes.Trim()) -replace "`r?`n", '&#10;')</notes>`n"
         foreach ($zip in Get-ChildItem dist -Filter *.zip) {
           if ($zip.BaseName -notmatch '_(full|lite)_(x64|x86|arm64ec)$') { continue }
           $packageTag = "$($Matches[1])_$($Matches[2])"
@@ -160,4 +158,10 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
-        gh release create "${{ github.ref_name }}" $files --title "TrafficMonitor ${{ github.ref_name }}" --notes-file notes.md
+        gh release view "${{ github.ref_name }}" *> $null
+        if ($LASTEXITCODE -eq 0) {
+          # Re-run of the workflow: replace the assets of the existing release
+          gh release upload "${{ github.ref_name }}" $files --clobber
+        } else {
+          gh release create "${{ github.ref_name }}" $files --title "TrafficMonitor ${{ github.ref_name }}" --notes-file notes.md
+        }

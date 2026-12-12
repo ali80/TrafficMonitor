@@ -432,6 +432,7 @@
 #define ID_FIRST_DAY_OF_WEEK_SUNDAY     32870
 #define ID_FIRST_DAY_OF_WEEK_MONDAY     32871
 #define ID_CALENDAR_JUMP_TO_TODAY       32872
+#define ID_EXPORT_HISTORY_CSV           33666
 #define ID_FREQUENTY_ASKED_QUESTIONS    32873
 #define ID_CMD_TEST                     32874
 #define ID_SHOW_UP_SPEED                32875
@@ -469,7 +470,7 @@
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        349
-#define _APS_NEXT_COMMAND_VALUE         33666
+#define _APS_NEXT_COMMAND_VALUE         33667
 #define _APS_NEXT_CONTROL_VALUE         1221
 #define _APS_NEXT_SYMED_VALUE           101
 #endif

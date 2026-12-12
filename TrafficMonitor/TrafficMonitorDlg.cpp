@@ -154,6 +154,15 @@ CString CTrafficMonitorDlg::GetMouseTipsInfo()
         CCommon::LoadText(IDS_DOWNLOAD), CCommon::KBytesToString(theApp.m_today_down_traffic / 1024u)
     );
     tip_info += temp;
+    //本月已使用的流量
+    {
+        CTrafficMonitorDlg* pMainDlg = dynamic_cast<CTrafficMonitorDlg*>(theApp.m_pMainWnd);
+        if (pMainDlg != nullptr)
+        {
+            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_TRAFFIC_USED_THIS_MONTH).GetString(), CCommon::KBytesToString(pMainDlg->GetThisMonthTraffic() / 1024u).GetString());
+            tip_info += temp;
+        }
+    }
     const CSkinFile::Layout& skin_layout{ theApp.m_cfg_data.m_show_more_info ? m_skin.GetLayoutInfo().layout_l : m_skin.GetLayoutInfo().layout_s }; //当前的皮肤布局
     if (!skin_layout.GetItem(TDI_UP).show)      //如果主窗口中没有显示上传速度，则在提示信息中显示上传速度
     {
@@ -686,6 +695,7 @@ bool CTrafficMonitorDlg::ShowNotifyTip(const wchar_t* title, const wchar_t* mess
     }
     //显示通知提示
     m_update_balloon_active = false;
+    m_balloon_click_url.clear();
     m_ntIcon.uFlags |= NIF_INFO;
     //wcscpy_s(m_ntIcon.szInfo, message ? message : _T(""));
     //wcscpy_s(m_ntIcon.szInfoTitle, title ? title : _T(""));
@@ -1766,12 +1776,14 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
         //显示后台线程等产生的通知消息（每5秒最多显示一条）
         if (!m_first_start && m_timer_cnt % 5 == 0)
         {
-            std::wstring notice_title, notice_message;
-            if (theApp.PopUserNotice(notice_title, notice_message))
+            CTrafficMonitorApp::UserNotice notice;
+            if (theApp.PopUserNotice(notice))
             {
                 //开机时通知区图标可能还没有添加成功（资源管理器未就绪），此时把通知放回队列，稍后再显示
-                if (!ShowNotifyTip(notice_title.c_str(), notice_message.c_str()))
-                    theApp.RequeueUserNotice(notice_title, notice_message);
+                if (!ShowNotifyTip(notice.title.c_str(), notice.message.c_str()))
+                    theApp.RequeueUserNotice(notice);
+                else
+                    m_balloon_click_url = notice.url;
             }
         }
 
@@ -2290,6 +2302,12 @@ void CTrafficMonitorDlg::OnTransparency40()
 void CTrafficMonitorDlg::OnClose()
 {
     // TODO: 在此添加消息处理程序代码和/或调用默认值
+    //正在替换程序文件时不能退出（安装过程中断时下次启动会自动回滚，但这里尽量避免）
+    if (theApp.IsInstallingUpdate())
+    {
+        AfxMessageBox(CCommon::LoadText(IDS_UPDATE_INSTALLING_WAIT), MB_OK | MB_ICONINFORMATION);
+        return;
+    }
     theApp.m_cannot_save_config_warning = true;
     theApp.m_cannot_save_global_config_warning = true;
     theApp.SaveConfig();    //退出前保存设置到ini文件
@@ -2496,6 +2514,14 @@ afx_msg LRESULT CTrafficMonitorDlg::OnNotifyIcon(WPARAM wParam, LPARAM lParam)
     {
         m_update_balloon_active = false;
         ShowUpdateDialog();
+        return 0;
+    }
+    //点击了带有网址的通知
+    if (lParam == NIN_BALLOONUSERCLICK && !m_balloon_click_url.empty())
+    {
+        std::wstring url;
+        url.swap(m_balloon_click_url);
+        ShellExecute(NULL, _T("open"), url.c_str(), NULL, NULL, SW_SHOW);
         return 0;
     }
 
@@ -3251,8 +3277,9 @@ void CTrafficMonitorDlg::ShowUpdateDialog()
     CAppUpdater::UpdateInfo info = theApp.GetLatestUpdateInfo(&error);
     if (info.version.empty())
         return;
-    if (theApp.IsInstallingUpdate())
+    if (theApp.IsInstallingUpdate() || m_update_dialog_shown)
         return;
+    CFlagLocker dialog_locker(m_update_dialog_shown);
 
     //没有对应的更新包或程序目录不可写入（例如Lite版安装在Program Files中且没有管理员权限）时，只能打开下载页面
     bool can_install = !info.package_url.empty() && !info.package_sha256.empty() && CAppUpdater::IsDirectoryWritable(theApp.m_module_dir);
@@ -3290,7 +3317,7 @@ void CTrafficMonitorDlg::ShowUpdateDialog()
         if (can_install)
         {
             ShowNotifyTip(CCommon::LoadText(IDS_TRAFFICMONITOR), CCommon::LoadTextFormat(IDS_UPDATE_DOWNLOADING, { info.version }));
-            theApp.InstallUpdateInThread();
+            theApp.InstallUpdateInThread(info);     //安装对话框中显示的这个版本
         }
         else
         {
@@ -3301,7 +3328,7 @@ void CTrafficMonitorDlg::ShowUpdateDialog()
         ShellExecute(NULL, _T("open"), info.release_page.c_str(), NULL, NULL, SW_SHOW);
         break;
     case ID_SKIP:
-        theApp.m_skip_update_version = info.version;
+        theApp.SetSkipUpdateVersion(info.version);
         theApp.SaveConfig();
         break;
     default:
@@ -3340,9 +3367,12 @@ afx_msg LRESULT CTrafficMonitorDlg::OnUpdateCheckDone(WPARAM wParam, LPARAM lPar
         else if (m_update_notified_version != info.version)
         {
             //自动检查到更新时不弹出对话框，只显示一条通知，点击通知后再显示更新对话框
-            m_update_notified_version = info.version;
+            //通知显示成功才记录，否则下次检查时再通知
             if (ShowNotifyTip(CCommon::LoadText(IDS_UPDATE_AVAILABLE_TITLE), CCommon::LoadTextFormat(IDS_UPDATE_BALLOON_INFO, { info.version })))
+            {
                 m_update_balloon_active = true;
+                m_update_notified_version = info.version;
+            }
         }
         break;
     default:
@@ -3366,4 +3396,24 @@ afx_msg LRESULT CTrafficMonitorDlg::OnUpdateInstallDone(WPARAM wParam, LPARAM lP
             ShellExecute(NULL, _T("open"), info.release_page.empty() ? CAppUpdater::GetReleasesPageUrl().c_str() : info.release_page.c_str(), NULL, NULL, SW_SHOW);
     }
     return 0;
+}
+
+unsigned __int64 CTrafficMonitorDlg::GetThisMonthTraffic()
+{
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    ULONGLONG tick = GetTickCount64();
+    if (m_month_traffic_cache_day != now.wDay || tick - m_month_traffic_cache_tick > 60 * 1000)
+    {
+        //历史记录中今天的数据可能不是最新的，今天的流量使用theApp中的实时数据
+        m_month_traffic_cache_kb = 0;
+        for (const auto& traffic : m_history_traffic.GetTraffics())
+        {
+            if (traffic.year == now.wYear && traffic.month == now.wMonth && traffic.day != now.wDay)
+                m_month_traffic_cache_kb += traffic.kBytes();
+        }
+        m_month_traffic_cache_tick = tick;
+        m_month_traffic_cache_day = now.wDay;
+    }
+    return m_month_traffic_cache_kb * 1024u + theApp.m_today_up_traffic + theApp.m_today_down_traffic;
 }

@@ -196,8 +196,14 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <Reference Include="LibreHardwareMonitorLib">
-      <HintPath>LibreHardwareMonitorLib.dll</HintPath>
+    <!-- LibreHardwareMonitorLib 0.9.6 (NuGet) uses the signed PawnIO driver instead of WinRing0, which Microsoft Defender
+         blocks as a vulnerable driver. The library is built per architecture; its dependencies (in the same folder) are copied
+         to the output directory automatically. ARM64EC uses the x64 build. -->
+    <Reference Include="LibreHardwareMonitorLib" Condition="'$(Platform)'=='Win32'">
+      <HintPath>lib\x86\LibreHardwareMonitorLib.dll</HintPath>
+    </Reference>
+    <Reference Include="LibreHardwareMonitorLib" Condition="'$(Platform)'!='Win32'">
+      <HintPath>lib\x64\LibreHardwareMonitorLib.dll</HintPath>
     </Reference>
     <Reference Include="System" />
     <Reference Include="System.Data" />

@@ -77,9 +77,11 @@ protected:
     bool m_taskbar_wnd_pending{ false };    //任务栏窗口等待资源管理器任务栏就绪后再打开
     int m_taskbar_wait_seconds{ 0 };        //已等待任务栏就绪的秒数
     bool m_taskbar_created_for_win11{ false };  //当前任务栏窗口是否按Windows11任务栏创建
+    std::wstring m_balloon_click_url;           //当前显示的通知区气泡被点击时打开的网址
     bool m_update_balloon_active{ false };      //当前显示的通知区气泡是否为“有新版本”的通知（点击后显示更新对话框）
     std::wstring m_update_notified_version;     //已经通知过的新版本
     void ShowUpdateDialog();                    //显示“有新版本”对话框
+    bool m_update_dialog_shown{ false };        //“有新版本”对话框是否正在显示（防止重复弹出）
     bool IsExplorerTaskbarReady() const;    //资源管理器的任务栏是否已就绪
     void TryOpenTaskBarWnd();               //任务栏就绪时打开任务栏窗口，否则稍后重试
 
@@ -126,6 +128,13 @@ protected:
 
     SYSTEMTIME m_start_time;    //程序启动时的时间
     CHistoryTrafficFile m_history_traffic{ theApp.m_history_traffic_path }; //储存历史流量
+    unsigned __int64 m_month_traffic_cache_kb{};    //本月除今天以外的流量（KB），每分钟重新计算一次
+    ULONGLONG m_month_traffic_cache_tick{};
+    int m_month_traffic_cache_day{ -1 };
+public:
+    //获取本月已使用的流量（字节）
+    unsigned __int64 GetThisMonthTraffic();
+protected:
 
     CToolTipCtrl m_tool_tips;
 
