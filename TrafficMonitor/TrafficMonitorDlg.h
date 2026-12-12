@@ -128,9 +128,8 @@ protected:
 
     SYSTEMTIME m_start_time;    //程序启动时的时间
     CHistoryTrafficFile m_history_traffic{ theApp.m_history_traffic_path }; //储存历史流量
-    unsigned __int64 m_month_traffic_cache_kb{};    //本月除今天以外的流量（KB），每分钟重新计算一次
-    ULONGLONG m_month_traffic_cache_tick{};
-    int m_month_traffic_cache_day{ -1 };
+    std::atomic<unsigned __int64> m_month_traffic_before_today_kb{};    //本月除今天以外的流量（KB），由监控线程每分钟计算一次
+    void UpdateMonthTraffic();      //在监控线程中调用
 public:
     //获取本月已使用的流量（字节）
     unsigned __int64 GetThisMonthTraffic();

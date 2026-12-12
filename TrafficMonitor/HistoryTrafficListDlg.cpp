@@ -272,8 +272,13 @@ BOOL CHistoryTrafficListDlg::OnNotify(WPARAM wParam, LPARAM lParam, LRESULT* pRe
 	// TODO: 在此添加专用代码和/或调用基类
 
 	LPNMHDR lpnmhdr = (LPNMHDR)lParam;
-	//在列表中右击时，弹出“导出为CSV”菜单
-	if (lpnmhdr->code == NM_RCLICK && lpnmhdr->hwndFrom == m_history_list.GetSafeHwnd())
+	//在列表的数据行（而不是标题栏）中右击时，弹出“导出为CSV”菜单
+	CPoint cursor_pos;
+	GetCursorPos(&cursor_pos);
+	CRect header_rect;
+	if (m_history_list.GetHeaderCtrl() != nullptr)
+		m_history_list.GetHeaderCtrl()->GetWindowRect(header_rect);
+	if (lpnmhdr->code == NM_RCLICK && lpnmhdr->hwndFrom == m_history_list.GetSafeHwnd() && !header_rect.PtInRect(cursor_pos))
 	{
 		CMenu export_menu;
 		if (export_menu.CreatePopupMenu())
@@ -377,24 +382,25 @@ bool CHistoryTrafficListDlg::ExportHistoryToCsv(const deque<HistoryTraffic>& his
         return false;
     //UTF-8 BOM，使Excel能正确识别编码
     file << "\xEF\xBB\xBF";
-    file << "Date,Upload (bytes),Download (bytes),Total (bytes),Upload (MB),Download (MB),Total (MB)\r\n";
+    file << "Date,Upload (KB),Download (KB),Total (KB),Upload (MB),Download (MB),Total (MB)\r\n";
     //历史记录按日期从新到旧排列，导出时按从旧到新的顺序
     char line[256];
     for (auto iter = history_traffics.rbegin(); iter != history_traffics.rend(); ++iter)
     {
         const HistoryTraffic& traffic = *iter;
-        unsigned __int64 total = traffic.kBytes() * 1024u;
+        //历史记录以KB为单位保存
+        unsigned __int64 total = traffic.kBytes();
         if (traffic.mixed)
         {
             //不区分上传和下载的旧记录，只有总流量
-            sprintf_s(line, "%04d-%02d-%02d,,,%llu,,,%.2f\r\n", traffic.year, traffic.month, traffic.day, total, total / 1048576.0);
+            sprintf_s(line, "%04d-%02d-%02d,,,%llu,,,%.2f\r\n", traffic.year, traffic.month, traffic.day, total, total / 1024.0);
         }
         else
         {
-            unsigned __int64 up = traffic.up_kBytes * 1024u;
-            unsigned __int64 down = traffic.down_kBytes * 1024u;
+            unsigned __int64 up = traffic.up_kBytes;
+            unsigned __int64 down = traffic.down_kBytes;
             sprintf_s(line, "%04d-%02d-%02d,%llu,%llu,%llu,%.2f,%.2f,%.2f\r\n", traffic.year, traffic.month, traffic.day,
-                up, down, total, up / 1048576.0, down / 1048576.0, total / 1048576.0);
+                up, down, total, up / 1024.0, down / 1024.0, total / 1024.0);
         }
         file << line;
     }

@@ -1373,6 +1373,9 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     //统计今天已使用的流量
     theApp.m_today_up_traffic += cur_out_speed;
     theApp.m_today_down_traffic += cur_in_speed;
+    //每分钟（以及日期改变后）重新计算本月之前几天的流量
+    if (m_monitor_time_cnt % GetMonitorTimerCount(60) == 0 || last_check_day == -1)
+        UpdateMonthTraffic();
     m_history_traffic.GetTodayTraffic().up_kBytes = theApp.m_today_up_traffic / 1024u;
     m_history_traffic.GetTodayTraffic().down_kBytes = theApp.m_today_down_traffic / 1024u;
     //每隔30秒保存一次流量历史记录
@@ -3398,22 +3401,26 @@ afx_msg LRESULT CTrafficMonitorDlg::OnUpdateInstallDone(WPARAM wParam, LPARAM lP
     return 0;
 }
 
-unsigned __int64 CTrafficMonitorDlg::GetThisMonthTraffic()
+void CTrafficMonitorDlg::UpdateMonthTraffic()
 {
+    //此函数在监控线程中调用（历史流量数据也只在监控线程中修改），因此不需要加锁。
+    //使用原始记录列表而不是GetTraffics()，因为后者会重建缓存，而历史流量对话框可能正在使用这个缓存
     SYSTEMTIME now{};
     GetLocalTime(&now);
-    ULONGLONG tick = GetTickCount64();
-    if (m_month_traffic_cache_day != now.wDay || tick - m_month_traffic_cache_tick > 60 * 1000)
+    unsigned __int64 total_kb{};
+    std::set<int> counted_days;
+    for (const auto& traffic : m_history_traffic.GetHistoryTraffics())
     {
-        //历史记录中今天的数据可能不是最新的，今天的流量使用theApp中的实时数据
-        m_month_traffic_cache_kb = 0;
-        for (const auto& traffic : m_history_traffic.GetTraffics())
-        {
-            if (traffic.year == now.wYear && traffic.month == now.wMonth && traffic.day != now.wDay)
-                m_month_traffic_cache_kb += traffic.kBytes();
-        }
-        m_month_traffic_cache_tick = tick;
-        m_month_traffic_cache_day = now.wDay;
+        if (traffic.year != now.wYear || traffic.month != now.wMonth || traffic.day == now.wDay)
+            continue;
+        //同一天可能有多条尚未合并的记录，列表按日期从新到旧排列，只统计第一条
+        if (counted_days.insert(traffic.day).second)
+            total_kb += traffic.kBytes();
     }
-    return m_month_traffic_cache_kb * 1024u + theApp.m_today_up_traffic + theApp.m_today_down_traffic;
+    m_month_traffic_before_today_kb = total_kb;
+}
+
+unsigned __int64 CTrafficMonitorDlg::GetThisMonthTraffic()
+{
+    return m_month_traffic_before_today_kb.load() * 1024u + theApp.m_today_up_traffic + theApp.m_today_down_traffic;
 }

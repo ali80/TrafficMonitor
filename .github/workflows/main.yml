@@ -72,6 +72,12 @@ jobs:
         Copy-Item "$out/TrafficMonitor.exe" $stage
         # Runtime DLLs (hardware monitor wrapper, LibreHardwareMonitor and its dependencies); never the demo plugin
         Get-ChildItem "$out" -Filter *.dll | Where-Object { $_.Name -notlike 'PluginDemo*' } | Copy-Item -Destination $stage
+        # The full edition needs the hardware monitor wrapper, LibreHardwareMonitor and its dependencies next to the exe
+        if ('${{ matrix.tag }}' -like 'full_*') {
+          $required = 'OpenHardwareMonitorApi.dll','LibreHardwareMonitorLib.dll','HidSharp.dll','DiskInfoToolkit.dll','RAMSPDToolkit-NDD.dll','BlackSharp.Core.dll','System.Memory.dll','System.Buffers.dll','System.Numerics.Vectors.dll','System.Runtime.CompilerServices.Unsafe.dll'
+          $missing = $required | Where-Object { -not (Test-Path "$stage/$_") }
+          if ($missing) { throw "Missing runtime files: $($missing -join ', ')" }
+        }
         # Skins (the xml_test skin is only for development)
         New-Item -ItemType Directory -Force "$stage/skins" | Out-Null
         Get-ChildItem TrafficMonitor/skins -Directory | Where-Object { $_.Name -ne 'xml_test' } | Copy-Item -Destination "$stage/skins" -Recurse

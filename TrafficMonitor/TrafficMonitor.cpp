@@ -687,17 +687,47 @@ static void CreateHardwareMonitorImpl(std::shared_ptr<OpenHardwareMonitorApi::IO
         *error = OpenHardwareMonitorApi::GetErrorMessage();
 }
 
-static bool CreateHardwareMonitorSafe(std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor>* monitor, std::wstring* error)
+//只处理DLL加载失败（延迟加载的模块或函数找不到）和CLR异常，其他异常（例如访问冲突）仍按崩溃处理并生成dump
+static int HardwareMonitorExceptionFilter(DWORD code, DWORD* out_code)
+{
+    *out_code = code;
+    if (code == 0xC06D007E || code == 0xC06D007F || code == 0xE0434352)
+        return EXCEPTION_EXECUTE_HANDLER;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static bool CreateHardwareMonitorSafe(std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor>* monitor, std::wstring* error, DWORD* exception_code)
 {
     __try
     {
         CreateHardwareMonitorImpl(monitor, error);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (HardwareMonitorExceptionFilter(GetExceptionCode(), exception_code))
     {
         return false;
     }
+}
+
+static void IsPawnIoInstalledImpl(bool* installed)
+{
+    *installed = OpenHardwareMonitorApi::IsPawnIoInstalled();
+}
+
+//无法判断时（例如旧版本的LibreHardwareMonitorLib.dll中没有相关类型）视为已安装，不提示
+static bool IsPawnIoInstalledSafe()
+{
+    bool installed = true;
+    DWORD code{};
+    __try
+    {
+        IsPawnIoInstalledImpl(&installed);
+    }
+    __except (HardwareMonitorExceptionFilter(GetExceptionCode(), &code))
+    {
+        installed = true;
+    }
+    return installed;
 }
 #endif
 
@@ -706,10 +736,13 @@ UINT CTrafficMonitorApp::InitOpenHardwareMonitorLibThreadFunc(LPVOID lpParam)
 #ifndef WITHOUT_TEMPERATURE
     CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
     std::wstring error_detail;
-    if (!CreateHardwareMonitorSafe(&theApp.m_pMonitor, &error_detail))
+    DWORD exception_code{};
+    if (!CreateHardwareMonitorSafe(&theApp.m_pMonitor, &error_detail, &exception_code))
     {
         theApp.m_pMonitor = nullptr;
-        error_detail = L"OpenHardwareMonitorApi.dll or one of its dependencies could not be loaded.";
+        wchar_t buff[128];
+        swprintf_s(buff, L"OpenHardwareMonitorApi.dll or one of its dependencies could not be loaded (exception 0x%08X).", exception_code);
+        error_detail = buff;
     }
     if (theApp.m_pMonitor == nullptr)
     {
@@ -722,7 +755,8 @@ UINT CTrafficMonitorApp::InitOpenHardwareMonitorLibThreadFunc(LPVOID lpParam)
         }
         theApp.AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR).GetString(), error_info);
     }
-    else if (theApp.m_general_data.IsHardwareEnable(HI_CPU) && theApp.m_show_pawnio_not_installed_tip && !OpenHardwareMonitorApi::IsPawnIoInstalled())
+    else if ((theApp.m_general_data.IsHardwareEnable(HI_CPU) || theApp.m_general_data.IsHardwareEnable(HI_MBD))
+        && theApp.m_show_pawnio_not_installed_tip && !IsPawnIoInstalledSafe())
     {
         //LibreHardwareMonitor需要PawnIO驱动才能读取CPU温度。提示一次，点击通知打开PawnIO的网站
         theApp.m_show_pawnio_not_installed_tip = false;
@@ -1478,7 +1512,7 @@ BOOL CTrafficMonitorApp::InitInstance()
 
 #ifndef WITHOUT_TEMPERATURE
     //检测是否安装.net framework 4.7.2
-    if (!CWindowsSettingHelper::IsDotNetFramework4Point5Installed())
+    if (!CWindowsSettingHelper::IsDotNetFramework472Installed())
     {
         //不在启动时弹出模态对话框（会阻塞启动），改为显示一次通知，点击通知打开下载页面
         if (theApp.m_show_dot_net_notinstalled_tip)

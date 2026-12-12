@@ -31,7 +31,7 @@ void CWindowsSettingHelper::CheckWindows10LightTheme()
     }
 }
 
-bool CWindowsSettingHelper::IsDotNetFramework4Point5Installed()
+bool CWindowsSettingHelper::IsDotNetFramework472Installed()
 {
     DWORD netFramewordRelease{};
     if (!GetDWORDRegKeyData(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full", L"Release", netFramewordRelease))
