@@ -213,7 +213,12 @@ void CGeneralSettingsDlg::SetControlEnable()
     EnableDlgCtrl(IDC_SELECT_CONNECTIONS_BUTTON, !m_data.show_all_interface);
 
     EnableDlgCtrl(IDC_RESET_AUTO_RUN_BUTTON, m_data.auto_run);
+#ifdef WITHOUT_TEMPERATURE
     EnableDlgCtrl(IDC_AUTO_RUN_METHOD_REGESTRY_RADIO, m_data.auto_run);
+#else
+    //完整版需要管理员权限运行，Windows不会通过注册表Run项自动提权启动程序，因此只能使用任务计划程序
+    EnableDlgCtrl(IDC_AUTO_RUN_METHOD_REGESTRY_RADIO, false);
+#endif
     EnableDlgCtrl(IDC_AUTO_RUN_METHOD_TASK_SCHEDULE_RADIO, m_data.auto_run);
 }
 
@@ -270,10 +275,10 @@ BOOL CGeneralSettingsDlg::OnInitDialog()
     }
     CheckDlgButton(IDC_SHOW_NOTIFY_ICON_CHECK, m_data.show_notify_icon);
 
-    if (m_data.update_source == 0)
-        CheckDlgButton(IDC_GITHUB_RADIO, TRUE);
-    else
-        CheckDlgButton(IDC_GITEE_RADIO, TRUE);
+    //程序更新始终从本项目的GitHub发行版获取，不再提供更新源选项
+    CheckDlgButton(IDC_GITHUB_RADIO, TRUE);
+    EnableDlgCtrl(IDC_GITHUB_RADIO, false);
+    EnableDlgCtrl(IDC_GITEE_RADIO, false);
 
     //检查开始菜单的“启动”目录下有没有程序的快捷方式，如果有则设置开机自启动，然后删除快捷方式
     wstring start_up_path = CCommon::GetStartUpPath();
@@ -287,10 +292,9 @@ BOOL CGeneralSettingsDlg::OnInitDialog()
 
     if (shortcut_exist)
     {
-        theApp.SetAutoRun(true, false);
+        theApp.SetAutoRun(true, m_data.auto_run_by_task_scheduler);
         m_data.auto_run = true;
         DeleteFile((start_up_path + L"\\TrafficMonitor.lnk").c_str());
-        CheckDlgButton(IDC_AUTO_RUN_METHOD_REGESTRY_RADIO, TRUE);
     }
     //检查开机自动运行的设置是通过注册表还是任务计划程序实现的，并设置相应的选项
     else
@@ -313,6 +317,12 @@ BOOL CGeneralSettingsDlg::OnInitDialog()
             }
         }
     }
+#ifndef WITHOUT_TEMPERATURE
+    //完整版只能通过任务计划程序实现开机自启动（注册表方式无法启动需要管理员权限的程序）
+    if (m_data.auto_run && !m_data.auto_run_by_task_scheduler)
+        m_auto_run_modified = true;     //点击确定后迁移到任务计划程序
+    m_data.auto_run_by_task_scheduler = true;
+#endif
     if (m_data.auto_run_by_task_scheduler)
         CheckDlgButton(IDC_AUTO_RUN_METHOD_TASK_SCHEDULE_RADIO, TRUE);
     else

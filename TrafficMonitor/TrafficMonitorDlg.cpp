@@ -6,6 +6,7 @@
 #include "TrafficMonitor.h"
 #include "TrafficMonitorDlg.h"
 #include "afxdialogex.h"
+#include <afxtaskdialog.h>
 #include "Test.h"
 #include "PluginManagerDlg.h"
 #include "SetItemOrderDlg.h"
@@ -106,6 +107,8 @@ BEGIN_MESSAGE_MAP(CTrafficMonitorDlg, CDialog)
     ON_COMMAND(ID_SHOW_MAIN_WND, &CTrafficMonitorDlg::OnShowMainWnd)
     ON_COMMAND(ID_CHANGE_SKIN, &CTrafficMonitorDlg::OnChangeSkin)
     ON_REGISTERED_MESSAGE(m_WM_TASKBARCREATED, &CTrafficMonitorDlg::OnTaskBarCreated)
+    ON_MESSAGE(WM_UPDATE_CHECK_DONE, &CTrafficMonitorDlg::OnUpdateCheckDone)
+    ON_MESSAGE(WM_UPDATE_INSTALL_DONE, &CTrafficMonitorDlg::OnUpdateInstallDone)
     ON_COMMAND(ID_TRAFFIC_HISTORY, &CTrafficMonitorDlg::OnTrafficHistory)
     ON_WM_MOUSEMOVE()
     ON_WM_LBUTTONDBLCLK()
@@ -603,8 +606,54 @@ void CTrafficMonitorDlg::OpenTaskBarWnd()
         break;
     }
     m_tBarDlg->ShowWindow(SW_SHOW);
+    m_taskbar_created_for_win11 = theApp.IsWindows11Taskbar();
+    m_taskbar_wnd_pending = false;
     //m_tBarDlg->ShowInfo();
     //IniTaskBarConnectionMenu();
+}
+
+bool CTrafficMonitorDlg::IsExplorerTaskbarReady() const
+{
+    HWND hTray = ::FindWindow(_T("Shell_TrayWnd"), NULL);
+    if (hTray == NULL)
+        return false;
+    CRect rect;
+    if (!::GetWindowRect(hTray, rect) || rect.IsRectEmpty())
+        return false;
+    //Windows11的任务栏内容是在Shell_TrayWnd创建之后才加载的
+    if (theApp.m_win_version.IsWindows11OrLater() && !theApp.m_win_version.IsWine())
+    {
+        if (::FindWindowEx(hTray, NULL, _T("Windows.UI.Composition.DesktopWindowContentBridge"), NULL) == NULL)
+            return false;
+    }
+    return true;
+}
+
+void CTrafficMonitorDlg::TryOpenTaskBarWnd()
+{
+    //等待Windows11任务栏的内容加载。超时后只要任务栏存在就打开（例如使用ExplorerPatcher、StartAllBack等工具恢复了经典任务栏的情况，
+    //此时Windows11任务栏的内容永远不会出现）。只有在刚开机时（资源管理器加载较慢）才等待较长时间，其他情况（例如资源管理器重启）只等待2秒。
+    //如果判断错了，主定时器中的定期检查会在任务栏类型变化时重新创建任务栏窗口
+    const bool just_booted = (GetTickCount64() < 3 * 60 * 1000);
+    const int MAX_WAIT_SECONDS = just_booted ? 15 : 2;
+    bool tray_exists = (::FindWindow(_T("Shell_TrayWnd"), NULL) != NULL);
+    if (IsExplorerTaskbarReady() || (tray_exists && m_taskbar_wait_seconds >= MAX_WAIT_SECONDS))
+    {
+        if (m_taskbar_wait_seconds > 0)
+        {
+            CString log_info;
+            log_info.Format(_T("Taskbar window opened after waiting %d seconds for the taskbar."), m_taskbar_wait_seconds);
+            CCommon::WriteLog(log_info, theApp.m_log_path.c_str());
+        }
+        m_taskbar_wnd_pending = false;
+        m_taskbar_wait_seconds = 0;
+        OpenTaskBarWnd();
+    }
+    else
+    {
+        //任务栏不存在时（资源管理器未启动）一直等待，资源管理器启动后也会收到TaskbarCreated消息
+        m_taskbar_wnd_pending = true;
+    }
 }
 
 void CTrafficMonitorDlg::AddNotifyIcon()
@@ -627,7 +676,7 @@ void CTrafficMonitorDlg::DeleteNotifyIcon()
         OpenTaskBarWnd();
 }
 
-void CTrafficMonitorDlg::ShowNotifyTip(const wchar_t* title, const wchar_t* message)
+bool CTrafficMonitorDlg::ShowNotifyTip(const wchar_t* title, const wchar_t* message)
 {
     //要显示通知区提示，必须先将通知区图标显示出来
     if (!theApp.m_general_data.show_notify_icon)
@@ -636,12 +685,13 @@ void CTrafficMonitorDlg::ShowNotifyTip(const wchar_t* title, const wchar_t* mess
         AddNotifyIcon();
     }
     //显示通知提示
+    m_update_balloon_active = false;
     m_ntIcon.uFlags |= NIF_INFO;
     //wcscpy_s(m_ntIcon.szInfo, message ? message : _T(""));
     //wcscpy_s(m_ntIcon.szInfoTitle, title ? title : _T(""));
     CCommon::WStringCopy(m_ntIcon.szInfo, 256, message);
     CCommon::WStringCopy(m_ntIcon.szInfoTitle, 64, title);
-    ::Shell_NotifyIcon(NIM_MODIFY, &m_ntIcon);
+    bool succeed = (::Shell_NotifyIcon(NIM_MODIFY, &m_ntIcon) != FALSE);
     m_ntIcon.uFlags &= ~NIF_INFO;
 
     //如果不显示通知区域图标，则在弹出通知的一段时间后删除通知区图标
@@ -651,6 +701,7 @@ void CTrafficMonitorDlg::ShowNotifyTip(const wchar_t* title, const wchar_t* mess
         KillTimer(DELETE_NOTIFY_ICON_TIMER);
         SetTimer(DELETE_NOTIFY_ICON_TIMER, 8000, NULL);
     }
+    return succeed;
 }
 
 void CTrafficMonitorDlg::UpdateNotifyIconTip()
@@ -1466,9 +1517,11 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     //获取温度
     if (IsTemperatureNeeded() && theApp.m_pMonitor != nullptr)
     {
-        CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
-        CString error_info = CCommon::LoadText(IDS_HARDWARE_INFO_ACQUIRE_FAILED_ERROR);
-
+    CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
+    //程序退出时硬件监控对象可能已在上面的判断之后被释放，获取锁之后需要再次检查
+    if (theApp.m_pMonitor != nullptr)
+    {
+        bool exception_caught{ false };
         auto getHardwareInfo = [&]() {
             __try
             {
@@ -1476,15 +1529,22 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
             }
             __except (EXCEPTION_EXECUTE_HANDLER)
             {
-                AfxMessageBox(error_info, MB_ICONERROR | MB_OK);
+                exception_caught = true;
             }
         };
 
         getHardwareInfo();
-        auto monitor_error_message{ OpenHardwareMonitorApi::GetErrorMessage() };
-        if (!monitor_error_message.empty())
+        //这里是监控线程，不能弹出模态对话框（原来每秒都会弹出一次）。改为发送通知，同一个错误只通知一次
+        static std::wstring last_reported_error;
+        std::wstring error_message;
+        if (exception_caught)
+            error_message = CCommon::LoadText(IDS_HARDWARE_INFO_ACQUIRE_FAILED_ERROR).GetString();
+        else
+            error_message = OpenHardwareMonitorApi::GetErrorMessage();
+        if (!error_message.empty() && error_message != last_reported_error)
         {
-            AfxMessageBox(monitor_error_message.c_str(), MB_ICONERROR | MB_OK);
+            last_reported_error = error_message;
+            theApp.AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR).GetString(), error_message);
         }
         //theApp.m_cpu_temperature = theApp.m_pMonitor->CpuTemperature();
         theApp.m_gpu_temperature = theApp.m_pMonitor->GpuTemperature();
@@ -1549,6 +1609,7 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
                 theApp.m_hdd_usage = -1;
             }
         }
+    }
     }
 #endif
 
@@ -1615,8 +1676,8 @@ void CTrafficMonitorDlg::ExitMonitorThread()
     // 通知线程退出
     m_is_thread_exit = true;
 
-    // 等待线程退出
-    ::WaitForSingleObject(m_threadExitEvent.m_hObject, 1000);
+    // 等待线程退出（硬件信息获取可能需要较长时间，等待时间不能太短，否则退出时线程仍可能在访问硬件监控对象）
+    ::WaitForSingleObject(m_threadExitEvent.m_hObject, 5000);
 }
 
 
@@ -1641,9 +1702,9 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
             if (theApp.m_cfg_data.m_hide_main_window)   //设置隐藏主窗口
                 ShowWindow(SW_HIDE);
 
-            //打开任务栏窗口
+            //打开任务栏窗口（如果资源管理器的任务栏还没有就绪，例如开机自启动时，则稍后重试）
             if (theApp.m_cfg_data.m_show_task_bar_wnd && m_tBarDlg == nullptr)
-                OpenTaskBarWnd();
+                TryOpenTaskBarWnd();
 
             //如果窗口的位置为(0, 0)，则在初始化时MoveWindow函数无效，此时再移动一次窗口
             if (theApp.m_cfg_data.m_position_x == 0 && theApp.m_cfg_data.m_position_y == 0)
@@ -1669,6 +1730,49 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
             }
 
             m_first_start = false;
+        }
+
+        //等待资源管理器任务栏就绪后打开任务栏窗口
+        if (m_taskbar_wnd_pending)
+        {
+            m_taskbar_wait_seconds++;
+            if (theApp.m_cfg_data.m_show_task_bar_wnd && m_tBarDlg == nullptr)
+                TryOpenTaskBarWnd();
+            else
+                m_taskbar_wnd_pending = false;
+        }
+
+        //Windows11中，如果任务栏窗口创建时资源管理器还没有完全启动，可能会错误地按经典任务栏创建（或者相反，例如使用了恢复经典任务栏的工具）。
+        //定期检查，如果任务栏类型和创建时不一致，则重新创建任务栏窗口
+        if (m_timer_cnt % 10 == 5 && IsTaskbarWndValid() && theApp.m_win_version.IsWindows11OrLater() && !theApp.m_win_version.IsWine())
+        {
+            HWND hTray = ::FindWindow(_T("Shell_TrayWnd"), NULL);
+            if (hTray != NULL)
+            {
+                bool is_win11_taskbar = (::FindWindowEx(hTray, NULL, _T("Windows.UI.Composition.DesktopWindowContentBridge"), NULL) != NULL);
+                if (is_win11_taskbar != m_taskbar_created_for_win11)
+                {
+                    CCommon::WriteLog(_T("Taskbar type changed, recreating the taskbar window."), theApp.m_log_path.c_str());
+                    CloseTaskBarWnd();
+                    OpenTaskBarWnd();
+                }
+            }
+        }
+
+        //启动15秒后检查更新（此时网络通常已经就绪），之后程序一直运行时每24小时检查一次
+        if (theApp.m_general_data.check_update_when_start && (m_timer_cnt == 15 || (m_timer_cnt > 15 && (m_timer_cnt - 15) % (24 * 3600) == 0)))
+            theApp.CheckUpdateInThread(false);
+
+        //显示后台线程等产生的通知消息（每5秒最多显示一条）
+        if (!m_first_start && m_timer_cnt % 5 == 0)
+        {
+            std::wstring notice_title, notice_message;
+            if (theApp.PopUserNotice(notice_title, notice_message))
+            {
+                //开机时通知区图标可能还没有添加成功（资源管理器未就绪），此时把通知放回队列，稍后再显示
+                if (!ShowNotifyTip(notice_title.c_str(), notice_message.c_str()))
+                    theApp.RequeueUserNotice(notice_title, notice_message);
+            }
         }
 
         if (theApp.m_main_wnd_data.m_always_on_top && !theApp.m_cfg_data.m_hide_main_window)
@@ -2387,6 +2491,14 @@ afx_msg LRESULT CTrafficMonitorDlg::OnNotifyIcon(WPARAM wParam, LPARAM lParam)
         }
     }
 
+    //点击了“有新版本”的通知
+    if (lParam == NIN_BALLOONUSERCLICK && m_update_balloon_active)
+    {
+        m_update_balloon_active = false;
+        ShowUpdateDialog();
+        return 0;
+    }
+
     if (lParam == WM_LBUTTONDOWN)
     {
         if (!theApp.m_cfg_data.m_hide_main_window)
@@ -2593,19 +2705,17 @@ void CTrafficMonitorDlg::OnAppAbout()
 LRESULT CTrafficMonitorDlg::OnTaskBarCreated(WPARAM wParam, LPARAM lParam)
 {
     if (m_tBarDlg != nullptr)
-    {
         CloseTaskBarWnd();
-        if (theApp.m_general_data.show_notify_icon)
-        {
-            //重新添加通知栏图标
-            ::Shell_NotifyIcon(NIM_ADD, &m_ntIcon);
-        }
-        OpenTaskBarWnd();
-    }
-    else
+    if (theApp.m_general_data.show_notify_icon)
     {
-        if (theApp.m_general_data.show_notify_icon)
-            ::Shell_NotifyIcon(NIM_ADD, &m_ntIcon);
+        //重新添加通知栏图标
+        ::Shell_NotifyIcon(NIM_ADD, &m_ntIcon);
+    }
+    //资源管理器重新启动后，任务栏（特别是Windows11任务栏）的内容可能还没有加载完成，等待就绪后再打开任务栏窗口
+    if (theApp.m_cfg_data.m_show_task_bar_wnd && !m_first_start)
+    {
+        m_taskbar_wait_seconds = 0;
+        TryOpenTaskBarWnd();
     }
     return LRESULT();
 }
@@ -3129,4 +3239,131 @@ void CTrafficMonitorDlg::OnColorizationColorChanged(DWORD dwColorizationColor, B
         theApp.SetThemeColor(theme_color);
     }
     CDialog::OnColorizationColorChanged(dwColorizationColor, bOpacity);
+}
+
+
+//////////////////////////////////////////////////////////////////////////////////
+// 程序更新
+
+void CTrafficMonitorDlg::ShowUpdateDialog()
+{
+    std::wstring error;
+    CAppUpdater::UpdateInfo info = theApp.GetLatestUpdateInfo(&error);
+    if (info.version.empty())
+        return;
+    if (theApp.IsInstallingUpdate())
+        return;
+
+    //没有对应的更新包或程序目录不可写入（例如Lite版安装在Program Files中且没有管理员权限）时，只能打开下载页面
+    bool can_install = !info.package_url.empty() && !info.package_sha256.empty() && CAppUpdater::IsDirectoryWritable(theApp.m_module_dir);
+
+    CString title = CCommon::LoadText(IDS_UPDATE_AVAILABLE_TITLE);
+    CString instruction = CCommon::LoadTextFormat(IDS_UPDATE_AVAILABLE_INFO, { info.version, VERSION });
+    CString content = info.notes.c_str();
+    if (content.GetLength() > 1500)
+        content = content.Left(1500) + _T("...");
+
+    enum { ID_INSTALL = 1001, ID_NOTES, ID_SKIP, ID_LATER };
+    INT_PTR result = ID_LATER;
+    if (CTaskDialog::IsSupported())
+    {
+        CTaskDialog dlg(content, instruction, CCommon::LoadText(IDS_TRAFFICMONITOR), 0, TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW);
+        dlg.SetMainIcon(TD_INFORMATION_ICON);
+        dlg.AddCommandControl(ID_INSTALL, CCommon::LoadText(can_install ? IDS_UPDATE_INSTALL_NOW : IDS_UPDATE_OPEN_DOWNLOAD_PAGE));
+        dlg.AddCommandControl(ID_NOTES, CCommon::LoadText(IDS_UPDATE_VIEW_RELEASE));
+        dlg.AddCommandControl(ID_SKIP, CCommon::LoadText(IDS_UPDATE_SKIP_VERSION));
+        dlg.AddCommandControl(ID_LATER, CCommon::LoadText(IDS_UPDATE_REMIND_LATER));
+        dlg.SetDefaultCommandControl(ID_INSTALL);
+        result = dlg.DoModal(::GetActiveWindow() != NULL ? ::GetActiveWindow() : GetSafeHwnd());
+    }
+    else
+    {
+        CString info_str = instruction;
+        if (!content.IsEmpty())
+            info_str += _T("\r\n\r\n") + content;
+        result = (AfxMessageBox(info_str, MB_YESNO | MB_ICONQUESTION) == IDYES ? ID_INSTALL : ID_LATER);
+    }
+
+    switch (result)
+    {
+    case ID_INSTALL:
+        if (can_install)
+        {
+            ShowNotifyTip(CCommon::LoadText(IDS_TRAFFICMONITOR), CCommon::LoadTextFormat(IDS_UPDATE_DOWNLOADING, { info.version }));
+            theApp.InstallUpdateInThread();
+        }
+        else
+        {
+            ShellExecute(NULL, _T("open"), info.release_page.c_str(), NULL, NULL, SW_SHOW);
+        }
+        break;
+    case ID_NOTES:
+        ShellExecute(NULL, _T("open"), info.release_page.c_str(), NULL, NULL, SW_SHOW);
+        break;
+    case ID_SKIP:
+        theApp.m_skip_update_version = info.version;
+        theApp.SaveConfig();
+        break;
+    default:
+        break;
+    }
+}
+
+afx_msg LRESULT CTrafficMonitorDlg::OnUpdateCheckDone(WPARAM wParam, LPARAM lParam)
+{
+    bool manual = (wParam != 0);
+    std::wstring error;
+    CAppUpdater::UpdateInfo info = theApp.GetLatestUpdateInfo(&error);
+    switch (lParam)
+    {
+    case CTrafficMonitorApp::UCR_FAILED:
+        if (manual)
+        {
+            CString msg = CCommon::LoadText(IDS_CHECK_UPDATE_FAILD);
+            if (!error.empty())
+            {
+                msg += _T("\r\n\r\n");
+                msg += error.c_str();
+            }
+            AfxMessageBox(msg, MB_OK | MB_ICONWARNING);
+        }
+        break;
+    case CTrafficMonitorApp::UCR_UP_TO_DATE:
+        if (manual)
+            AfxMessageBox(CCommon::LoadText(IDS_ALREADY_UPDATED), MB_OK | MB_ICONINFORMATION);
+        break;
+    case CTrafficMonitorApp::UCR_AVAILABLE:
+        if (manual)
+        {
+            ShowUpdateDialog();
+        }
+        else if (m_update_notified_version != info.version)
+        {
+            //自动检查到更新时不弹出对话框，只显示一条通知，点击通知后再显示更新对话框
+            m_update_notified_version = info.version;
+            if (ShowNotifyTip(CCommon::LoadText(IDS_UPDATE_AVAILABLE_TITLE), CCommon::LoadTextFormat(IDS_UPDATE_BALLOON_INFO, { info.version })))
+                m_update_balloon_active = true;
+        }
+        break;
+    default:
+        break;
+    }
+    return 0;
+}
+
+afx_msg LRESULT CTrafficMonitorDlg::OnUpdateInstallDone(WPARAM wParam, LPARAM lParam)
+{
+    if (wParam != 0)
+    {
+        //更新已安装，重新启动程序（新进程会等待当前进程退出）
+        theApp.RestartApplication(L"--updated");
+    }
+    else
+    {
+        CAppUpdater::UpdateInfo info = theApp.GetLatestUpdateInfo();
+        CString msg = CCommon::LoadTextFormat(IDS_UPDATE_FAILED, { theApp.GetUpdateInstallError() });
+        if (AfxMessageBox(msg, MB_YESNO | MB_ICONWARNING) == IDYES)
+            ShellExecute(NULL, _T("open"), info.release_page.empty() ? CAppUpdater::GetReleasesPageUrl().c_str() : info.release_page.c_str(), NULL, NULL, SW_SHOW);
+    }
+    return 0;
 }

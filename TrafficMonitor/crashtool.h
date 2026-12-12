@@ -11,3 +11,9 @@ namespace CRASHREPORT
     */
     void StartCrashReport();
 }
+
+namespace CRASHREPORT
+{
+    //Called from the unhandled exception filter with the address where the crash happened
+    void SetCrashCallback(void (*callback)(void* exception_address));
+}

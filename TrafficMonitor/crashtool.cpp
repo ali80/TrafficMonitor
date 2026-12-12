@@ -199,9 +199,18 @@ private:
 
 namespace CRASHREPORT
 {
+    static void (*g_crash_callback)(void* exception_address) = nullptr;
+
+    void SetCrashCallback(void (*callback)(void* exception_address))
+    {
+        g_crash_callback = callback;
+    }
+
     static LONG WINAPI __UnhandledExceptionFilter(PEXCEPTION_POINTERS pEP)
     {
         ::SetErrorMode(0); //使用默认的
+        if (g_crash_callback != nullptr && pEP != nullptr && pEP->ExceptionRecord != nullptr)
+            g_crash_callback(pEP->ExceptionRecord->ExceptionAddress);
         CCrashReport cr;
         cr.CreateMiniDump(pEP);
 		cr.ShowCrashInfo(pEP);

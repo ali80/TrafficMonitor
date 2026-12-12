@@ -57,6 +57,11 @@ public:
 
     int GetItemWidth(IPluginItem* pItem, CDC* pDC);
 
+    //程序崩溃时调用。如果崩溃地址位于某个插件模块中，记录该插件，下次启动时自动禁用
+    static void RecordCrash(void* exception_address);
+    //禁用上次运行时导致崩溃的插件，如果有插件被禁用，返回true
+    static bool DisableCrashedPlugins();
+
 private:
     static void ReplacePluginDrawTextFunction(HMODULE plgin_dll_module) noexcept;
     static void ReplaceMfcDrawTextFunction() noexcept;

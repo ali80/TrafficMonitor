@@ -101,22 +101,10 @@ bool create_auto_start_task_for_this_user(bool runElevated)
         }
     }
 
-    // If the task exists, just enable it.
-    {
-        IRegisteredTask* pExistingRegisteredTask = NULL;
-        hr = pTaskFolder->GetTask(_bstr_t(wstrTaskName.c_str()), &pExistingRegisteredTask);
-        if (SUCCEEDED(hr))
-        {
-            // Task exists, try enabling it.
-            hr = pExistingRegisteredTask->put_Enabled(VARIANT_TRUE);
-            pExistingRegisteredTask->Release();
-            if (SUCCEEDED(hr))
-            {
-                // Function enable. Sounds like a success.
-                ExitFunction();
-            }
-        }
-    }
+    // Always (re)register the full definition with TASK_CREATE_OR_UPDATE below.
+    // Previously an existing task was only re-enabled, which kept a stale exe path
+    // (e.g. after TrafficMonitor was moved or updated into another folder) and
+    // old settings forever.
 
     // Create the task builder object to create the task.
     hr = pService->NewTask(0, &pTask);
@@ -134,10 +122,32 @@ bool create_auto_start_task_for_this_user(bool runElevated)
     hr = pTask->get_Settings(&pSettings);
     ExitOnFailure(hr, "Cannot get settings pointer: %x", hr);
 
-    hr = pSettings->put_StartWhenAvailable(VARIANT_FALSE);
+    // Start as soon as possible if the logon trigger was missed (e.g. service busy at logon).
+    hr = pSettings->put_StartWhenAvailable(VARIANT_TRUE);
     ExitOnFailure(hr, "Cannot put_StartWhenAvailable setting info: %x", hr);
+    // If TrafficMonitor fails to start (non-zero exit / crash on launch), retry a few times.
+    hr = pSettings->put_RestartCount(3);
+    ExitOnFailure(hr, "Cannot put_RestartCount setting info: %x", hr);
+    hr = pSettings->put_RestartInterval(_bstr_t(L"PT1M"));
+    ExitOnFailure(hr, "Cannot put_RestartInterval setting info: %x", hr);
+    // Never start a second copy from the task while one is running.
+    hr = pSettings->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW);
+    ExitOnFailure(hr, "Cannot put_MultipleInstances setting info: %x", hr);
+    // Task Scheduler defaults to priority 7 (below normal CPU and low I/O priority),
+    // which makes the monitor lag under load. 4 = normal priority, like a normal launch.
+    hr = pSettings->put_Priority(4);
+    ExitOnFailure(hr, "Cannot put_Priority setting info: %x", hr);
     hr = pSettings->put_StopIfGoingOnBatteries(VARIANT_FALSE);
     ExitOnFailure(hr, "Cannot put_StopIfGoingOnBatteries setting info: %x", hr);
+    {
+        // Don't let the task get stopped when the machine goes idle.
+        IIdleSettings* pIdleSettings = NULL;
+        if (SUCCEEDED(pSettings->get_IdleSettings(&pIdleSettings)) && pIdleSettings != NULL)
+        {
+            pIdleSettings->put_StopOnIdleEnd(VARIANT_FALSE);
+            pIdleSettings->Release();
+        }
+    }
     hr = pSettings->put_ExecutionTimeLimit(_bstr_t(L"PT0S")); //Unlimited
     ExitOnFailure(hr, "Cannot put_ExecutionTimeLimit setting info: %x", hr);
     hr = pSettings->put_DisallowStartIfOnBatteries(VARIANT_FALSE);
@@ -163,8 +173,9 @@ bool create_auto_start_task_for_this_user(bool runElevated)
         hr = pLogonTrigger->put_Id(_bstr_t(L"Trigger1"));
 
         // Timing issues may make explorer not be started when the task runs.
-        // Add a little delay to mitigate this.
-        hr = pLogonTrigger->put_Delay(_bstr_t(L"PT03S"));
+        // Add a little delay to mitigate this. TrafficMonitor itself also waits for
+        // the taskbar to be ready before attaching, so this does not need to be long.
+        hr = pLogonTrigger->put_Delay(_bstr_t(L"PT5S"));
 
         // Define the user. The task will execute when the user logs on.
         // The specified user must be a user on this computer.
@@ -197,6 +208,17 @@ bool create_auto_start_task_for_this_user(bool runElevated)
 
         // Set the path of the executable to TrafficMonitor (passed as CustomActionData).
         hr = pExecAction->put_Path(_bstr_t(wszExecutablePath));
+        if (SUCCEEDED(hr))
+        {
+            // Task Scheduler starts programs in System32 by default; use the exe's own folder.
+            std::wstring working_dir{ wszExecutablePath };
+            size_t index = working_dir.find_last_of(L"\\/");
+            if (index != std::wstring::npos)
+            {
+                working_dir = working_dir.substr(0, index);
+                hr = pExecAction->put_WorkingDirectory(_bstr_t(working_dir.c_str()));
+            }
+        }
         pExecAction->Release();
         ExitOnFailure(hr, "Cannot set path of executable: %x", hr);
     }
@@ -379,15 +401,19 @@ bool is_auto_start_task_active_for_this_user(std::wstring* path)
             hr = pExistingRegisteredTask->get_Enabled(&is_enabled);
             //判断已存在的任务计划命令的exe文件路径是否为当前exe的路径
             BSTR xml_buff{};
-            pExistingRegisteredTask->get_Xml(&xml_buff);
-            CSimpleXML xml;
-            xml.LoadXMLContentDirect(xml_buff);
-            std::wstring command_path = xml.GetNode(L"Command", L"Exec");
+            std::wstring command_path;
+            if (SUCCEEDED(pExistingRegisteredTask->get_Xml(&xml_buff)) && xml_buff != nullptr)
+            {
+                CSimpleXML xml;
+                xml.LoadXMLContentDirect(xml_buff);
+                command_path = xml.GetNode(L"Command", L"Exec");
+                SysFreeString(xml_buff);
+            }
             if (path != nullptr)
                 *path = command_path;
             WCHAR wszExecutablePath[MAX_PATH];
             GetModuleFileName(NULL, wszExecutablePath, MAX_PATH);
-            command_path_match = (command_path == wszExecutablePath);
+            command_path_match = (_wcsicmp(command_path.c_str(), wszExecutablePath) == 0);
 
             pExistingRegisteredTask->Release();
             if (SUCCEEDED(hr))
@@ -407,4 +433,68 @@ LExit:
     //delete[] buff;
 
     return (SUCCEEDED(hr) && command_path_match);
+}
+
+AutoStartTaskInfo query_auto_start_task_for_this_user()
+{
+    AutoStartTaskInfo info;
+
+    WCHAR username[USERNAME_LEN];
+    if (!GetEnvironmentVariable(L"USERNAME", username, USERNAME_LEN))
+        return info;
+    std::wstring wstrTaskName = L"Autorun for ";
+    wstrTaskName += username;
+
+    ITaskService* pService = NULL;
+    ITaskFolder* pTaskFolder = NULL;
+    IRegisteredTask* pTask = NULL;
+    HRESULT hr = CoCreateInstance(CLSID_TaskScheduler, NULL, CLSCTX_INPROC_SERVER, IID_ITaskService, (void**)&pService);
+    if (SUCCEEDED(hr))
+        hr = pService->Connect(_variant_t(), _variant_t(), _variant_t(), _variant_t());
+    if (SUCCEEDED(hr))
+        hr = pService->GetFolder(_bstr_t(L"\\TrafficMonitor"), &pTaskFolder);
+    if (SUCCEEDED(hr))
+        hr = pTaskFolder->GetTask(_bstr_t(wstrTaskName.c_str()), &pTask);
+    if (SUCCEEDED(hr) && pTask != NULL)
+    {
+        info.exists = true;
+        VARIANT_BOOL is_enabled{};
+        if (SUCCEEDED(pTask->get_Enabled(&is_enabled)))
+            info.enabled = (is_enabled == VARIANT_TRUE);
+        BSTR xml_buff{};
+        if (SUCCEEDED(pTask->get_Xml(&xml_buff)) && xml_buff != nullptr)
+        {
+            std::wstring xml_str{ xml_buff };
+            SysFreeString(xml_buff);
+            CSimpleXML xml;
+            xml.LoadXMLContentDirect(xml_str);
+            info.path = xml.GetNode(L"Command", L"Exec");
+            //由当前版本创建的任务包含失败重启设置和工作目录
+            info.current_definition = (xml_str.find(L"<RestartOnFailure>") != std::wstring::npos
+                && xml_str.find(L"<WorkingDirectory>") != std::wstring::npos);
+        }
+    }
+
+    if (pTask)
+        pTask->Release();
+    if (pTaskFolder)
+        pTaskFolder->Release();
+    if (pService)
+        pService->Release();
+    return info;
+}
+
+bool is_process_elevated()
+{
+    bool elevated = false;
+    HANDLE hToken = NULL;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hToken))
+    {
+        TOKEN_ELEVATION elevation{};
+        DWORD size = 0;
+        if (GetTokenInformation(hToken, TokenElevation, &elevation, sizeof(elevation), &size))
+            elevated = (elevation.TokenIsElevated != 0);
+        CloseHandle(hToken);
+    }
+    return elevated;
 }

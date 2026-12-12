@@ -74,6 +74,14 @@ protected:
     bool m_get_disk_usage_by_pdh{};
 
     bool m_first_start{ true };     //初始时为true，在定时器第一次启动后置为flase
+    bool m_taskbar_wnd_pending{ false };    //任务栏窗口等待资源管理器任务栏就绪后再打开
+    int m_taskbar_wait_seconds{ 0 };        //已等待任务栏就绪的秒数
+    bool m_taskbar_created_for_win11{ false };  //当前任务栏窗口是否按Windows11任务栏创建
+    bool m_update_balloon_active{ false };      //当前显示的通知区气泡是否为“有新版本”的通知（点击后显示更新对话框）
+    std::wstring m_update_notified_version;     //已经通知过的新版本
+    void ShowUpdateDialog();                    //显示“有新版本”对话框
+    bool IsExplorerTaskbarReady() const;    //资源管理器的任务栏是否已就绪
+    void TryOpenTaskBarWnd();               //任务栏就绪时打开任务栏窗口，否则稍后重试
 
     // https://www.jianshu.com/p/9d4b68cdbd99
     struct Monitors
@@ -167,7 +175,7 @@ protected:
     void AddNotifyIcon();       //添加通知区图标
     void DeleteNotifyIcon();
 public:
-    void ShowNotifyTip(const wchar_t* title, const wchar_t* message);       //显示通知区提示
+    bool ShowNotifyTip(const wchar_t* title, const wchar_t* message);       //显示通知区提示
 protected:
     void UpdateNotifyIconTip();     //更新通知区图标的鼠标提示
 
@@ -240,6 +248,8 @@ public:
     afx_msg void OnShowMainWnd();
     afx_msg void OnChangeSkin();
     afx_msg LRESULT OnTaskBarCreated(WPARAM wParam, LPARAM lParam);
+    afx_msg LRESULT OnUpdateCheckDone(WPARAM wParam, LPARAM lParam);
+    afx_msg LRESULT OnUpdateInstallDone(WPARAM wParam, LPARAM lParam);
     //afx_msg void OnSetFont();
     afx_msg void OnTrafficHistory();
     afx_msg void OnMouseMove(UINT nFlags, CPoint point);

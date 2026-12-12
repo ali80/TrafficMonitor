@@ -10,6 +10,8 @@
 #include "PluginManager.h"
 #include "Common.h"
 #include "TrafficMonitor.h"
+#include "FilePathHelper.h"
+#include "IniHelper.h"
 
 #define PLUGIN_UNSUPPORT_VERSION 0      //不被支持的插件版本
 
@@ -32,8 +34,170 @@ static wstring WcharArrayToWString(const wchar_t* str)
         return wstring(str);
 }
 
+/////////////////////////////////////////////////////////////////////////////////////
+// 插件崩溃保护
+// 加载插件前在plugin_guard.ini中记录正在加载的插件，加载完成后清除；程序崩溃时，如果崩溃地址位于某个插件模块中，
+// 也会记录下来。下次启动时自动禁用这些插件，防止一个有问题的插件导致程序每次启动都崩溃。
+// 使用UTF-16编码的ini文件和Get/WritePrivateProfileStringW，以便在崩溃处理函数中也能安全地写入。
+
+static std::wstring g_plugin_guard_path;
+static wchar_t g_plugin_guard_path_buff[MAX_PATH * 2]{};    //崩溃处理函数中使用，避免在崩溃时分配内存
+
+//已加载的插件模块及其文件名。崩溃处理函数中只读取这个固定大小的表，不分配内存
+struct LoadedPluginEntry
+{
+    HMODULE hModule;
+    wchar_t file_name[MAX_PATH];
+};
+static const int MAX_GUARDED_PLUGINS = 64;
+static LoadedPluginEntry g_loaded_plugins[MAX_GUARDED_PLUGINS]{};
+static volatile LONG g_loaded_plugin_count = 0;
+
+static void RegisterLoadedPlugin(HMODULE hModule, const std::wstring& file_name)
+{
+    LONG index = g_loaded_plugin_count;
+    if (hModule == NULL || index >= MAX_GUARDED_PLUGINS)
+        return;
+    g_loaded_plugins[index].hModule = hModule;
+    wcsncpy_s(g_loaded_plugins[index].file_name, file_name.c_str(), _TRUNCATE);
+    InterlockedIncrement(&g_loaded_plugin_count);
+}
+
+static void InitPluginGuardFile()
+{
+    g_plugin_guard_path = theApp.m_config_dir + L"plugin_guard.ini";
+    wcsncpy_s(g_plugin_guard_path_buff, g_plugin_guard_path.c_str(), _TRUNCATE);
+    if (!CCommon::FileExist(g_plugin_guard_path.c_str()))
+    {
+        HANDLE hFile = CreateFileW(g_plugin_guard_path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hFile != INVALID_HANDLE_VALUE)
+        {
+            const unsigned char bom[2]{ 0xFF, 0xFE };   //UTF-16 LE BOM
+            DWORD written{};
+            WriteFile(hFile, bom, 2, &written, NULL);
+            CloseHandle(hFile);
+        }
+    }
+}
+
+static void WritePluginGuardValue(const wchar_t* key, const wchar_t* value)
+{
+    if (!g_plugin_guard_path.empty())
+        WritePrivateProfileStringW(L"plugin_guard", key, value, g_plugin_guard_path.c_str());
+}
+
+static std::wstring ReadPluginGuardValue(const wchar_t* key)
+{
+    if (g_plugin_guard_path.empty())
+        return std::wstring();
+    wchar_t buff[MAX_PATH]{};
+    GetPrivateProfileStringW(L"plugin_guard", key, L"", buff, MAX_PATH, g_plugin_guard_path.c_str());
+    return buff;
+}
+
+void CPluginManager::RecordCrash(void* exception_address)
+{
+    //此函数在未处理异常过滤函数中调用，此时堆可能已经损坏，因此不能分配内存
+    if (exception_address == nullptr || g_plugin_guard_path_buff[0] == L'\0')
+        return;
+    HMODULE hCrashModule{};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        static_cast<LPCWSTR>(exception_address), &hCrashModule))
+        return;
+    LONG count = g_loaded_plugin_count;
+    for (LONG i = 0; i < count && i < MAX_GUARDED_PLUGINS; i++)
+    {
+        if (g_loaded_plugins[i].hModule == hCrashModule)
+        {
+            WritePrivateProfileStringW(L"plugin_guard", L"crashed", g_loaded_plugins[i].file_name, g_plugin_guard_path_buff);
+            break;
+        }
+    }
+}
+
+bool CPluginManager::DisableCrashedPlugins()
+{
+    InitPluginGuardFile();
+    std::set<std::wstring> crashed_plugins;
+    std::wstring loading = ReadPluginGuardValue(L"loading");
+    std::wstring suspect = ReadPluginGuardValue(L"suspect");
+    std::wstring crashed = ReadPluginGuardValue(L"crashed");
+    //崩溃发生在插件模块中：直接禁用
+    if (!crashed.empty())
+        crashed_plugins.insert(crashed);
+    //上次加载某个插件时程序退出了（可能是崩溃，也可能是断电或被结束进程）。
+    //为了避免误伤，连续两次在加载同一个插件时退出才禁用它
+    if (!loading.empty())
+    {
+        if (_wcsicmp(loading.c_str(), suspect.c_str()) == 0)
+        {
+            crashed_plugins.insert(loading);
+            WritePluginGuardValue(L"suspect", nullptr);
+        }
+        else
+        {
+            WritePluginGuardValue(L"suspect", loading.c_str());
+        }
+    }
+    WritePluginGuardValue(L"loading", nullptr);
+    WritePluginGuardValue(L"crashed", nullptr);
+
+    bool disabled_any{};
+    for (const auto& file_name : crashed_plugins)
+    {
+        if (!theApp.m_cfg_data.plugin_disabled.Contains(file_name))
+        {
+            theApp.m_cfg_data.plugin_disabled.SetStrContained(file_name, true);
+            theApp.AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR_PLUGIN_NITIFICATION).GetString(),
+                CCommon::LoadTextFormat(IDS_PLUGIN_DISABLED_AFTER_CRASH, { file_name }).GetString());
+            disabled_any = true;
+        }
+    }
+    if (disabled_any)
+    {
+        //只写入插件禁用设置（此时其他设置还没有载入，不能调用SaveConfig）
+        CIniHelper ini{ theApp.m_config_path };
+        ini.WriteString(L"config", L"plugin_disabled", theApp.m_cfg_data.plugin_disabled.ToString());
+        ini.Save();
+    }
+    return disabled_any;
+}
+
+//在SEH保护下载入插件dll并获取插件对象。插件的DllMain或TMPluginGetInstance中发生异常时返回false
+static bool LoadLibrarySafe(const wchar_t* path, HMODULE& hModule, DWORD& error_code)
+{
+    __try
+    {
+        hModule = LoadLibraryW(path);
+        if (hModule == NULL)
+            error_code = GetLastError();
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+static bool GetPluginInstanceSafe(pfTMPluginGetInstance func, ITMPlugin*& plugin)
+{
+    __try
+    {
+        plugin = func();
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        plugin = nullptr;
+        return false;
+    }
+}
+
 void CPluginManager::LoadPlugins()
 {
+    //上次运行时在加载插件时崩溃，或者崩溃发生在插件中，则禁用对应的插件
+    DisableCrashedPlugins();
+
     //从plugins目录下加载插件
     wstring plugin_dir;
     plugin_dir = CCommon::GetModuleDir() + L"plugins";
@@ -56,14 +220,27 @@ void CPluginManager::LoadPlugins()
             plugin_info.state = PluginState::PS_DISABLE;
             continue;
         }
+        //记录正在加载的插件。如果加载过程中程序崩溃，下次启动时会自动禁用这个插件
+        WritePluginGuardValue(L"loading", file_name.c_str());
         //载入dll
-        plugin_info.plugin_module = LoadLibrary(plugin_info.file_path.c_str());
+        DWORD load_error{};
+        if (!LoadLibrarySafe(plugin_info.file_path.c_str(), plugin_info.plugin_module, load_error))
+        {
+            //DllMain中发生了异常
+            plugin_info.plugin_module = NULL;
+            plugin_info.state = PluginState::PS_MUDULE_LOAD_FAILED;
+            plugin_info.error_code = ERROR_DLL_INIT_FAILED;
+            WritePluginGuardValue(L"loading", nullptr);
+            continue;
+        }
         if (plugin_info.plugin_module == NULL)
         {
             plugin_info.state = PluginState::PS_MUDULE_LOAD_FAILED;
-            plugin_info.error_code = GetLastError();
+            plugin_info.error_code = load_error;
+            WritePluginGuardValue(L"loading", nullptr);
             continue;
         }
+        RegisterLoadedPlugin(plugin_info.plugin_module, file_name);
         // hook插件导入的User32.dll下的DrawText系列函数
         ReplacePluginDrawTextFunction(plugin_info.plugin_module);
         //获取函数的入口地址
@@ -72,17 +249,28 @@ void CPluginManager::LoadPlugins()
         {
             plugin_info.state = PluginState::PS_FUNCTION_GET_FAILED;
             plugin_info.error_code = GetLastError();
+            WritePluginGuardValue(L"loading", nullptr);
             continue;
         }
         //创建插件对象
-        plugin_info.plugin = TMPluginGetInstance();
-        if (plugin_info.plugin == nullptr)
+        if (!GetPluginInstanceSafe(TMPluginGetInstance, plugin_info.plugin))
+        {
+            plugin_info.state = PluginState::PS_FUNCTION_GET_FAILED;
+            plugin_info.error_code = ERROR_DLL_INIT_FAILED;
+            WritePluginGuardValue(L"loading", nullptr);
             continue;
+        }
+        if (plugin_info.plugin == nullptr)
+        {
+            WritePluginGuardValue(L"loading", nullptr);
+            continue;
+        }
         //检查插件版本
         int version = plugin_info.plugin->GetAPIVersion();
         if (version <= PLUGIN_UNSUPPORT_VERSION)
         {
             plugin_info.state = PluginState::PS_VERSION_NOT_SUPPORT;
+            WritePluginGuardValue(L"loading", nullptr);
             continue;
         }
 
@@ -120,6 +308,10 @@ void CPluginManager::LoadPlugins()
             m_plguin_item_map[item] = plugin_info.plugin;
             index++;
         }
+        //插件加载完成
+        WritePluginGuardValue(L"loading", nullptr);
+        if (_wcsicmp(ReadPluginGuardValue(L"suspect").c_str(), file_name.c_str()) == 0)
+            WritePluginGuardValue(L"suspect", nullptr);
     }
     // hook MFC导入的User32.dll下的DrawText系列函数
     ReplaceMfcDrawTextFunction();

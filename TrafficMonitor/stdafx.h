@@ -74,7 +74,10 @@ using std::ofstream;
 #define WM_REOPEN_TASKBAR_WND (WM_USER+1008)        //重新打开任务栏窗口
 #define WM_SETTINGS_APPLIED (WM_USER+1009)          //在选项设置中点击了“应用”按钮
 
-#define WM_NEXT_USER_MSG (WM_USER+1011)
+#define WM_UPDATE_CHECK_DONE (WM_USER+1012)        //后台检查更新完成。wParam: 是否为手动检查；lParam: UpdateCheckResult
+#define WM_UPDATE_INSTALL_DONE (WM_USER+1013)      //后台下载安装更新完成。wParam: 是否成功
+
+#define WM_NEXT_USER_MSG (WM_USER+1014)
 
 //#define CONFIG_PATH _T(".\\config.ini")
 //#define CONFIG_PATHA ".\\config.ini"
@@ -98,7 +101,9 @@ using std::ofstream;
 #define APP_NAME _T("TrafficMonitor")
 #define TASKBAR_WINDOW_NAME _T("TrafficMonitorTaskbarWindow")
 #define APP_CLASS_NAME _T("TrafficMonitor_r7XZaS4p") //程序主窗口的类名
-#define VERSION L"1.86"
+#define VERSION L"1.86.1"
+//检查和下载程序更新使用的GitHub仓库（发行版中需要包含由CI生成的update.xml）
+#define UPDATE_GITHUB_REPO L"ali80/TrafficMonitor"
 #define COPYRITE_YEAR L"2017-2026"
 
 #define MAX_NOTIFY_ICON 6       //可选的通知区图标数量

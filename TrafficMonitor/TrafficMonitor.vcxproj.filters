@@ -382,6 +382,9 @@
     <ClInclude Include="UpdateHelper.h">
       <Filter>源文件和头文件\公共的类\UpdateHelper</Filter>
     </ClInclude>
+    <ClInclude Include="AppUpdater.h">
+      <Filter>源文件和头文件\公共的类\UpdateHelper</Filter>
+    </ClInclude>
     <ClInclude Include="BaseDialog.h">
       <Filter>源文件和头文件\对话框类\BaseDialog</Filter>
     </ClInclude>
@@ -679,6 +682,9 @@
       <Filter>源文件和头文件\公共的类\DrawCommon</Filter>
     </ClCompile>
     <ClCompile Include="UpdateHelper.cpp">
+      <Filter>源文件和头文件\公共的类\UpdateHelper</Filter>
+    </ClCompile>
+    <ClCompile Include="AppUpdater.cpp">
       <Filter>源文件和头文件\公共的类\UpdateHelper</Filter>
     </ClCompile>
     <ClCompile Include="BaseDialog.cpp">

@@ -284,7 +284,14 @@ namespace OpenHardwareMonitorApi
 
     COpenHardwareMonitor::~COpenHardwareMonitor()
     {
-        MonitorGlobal::Instance()->UnInit();
+        try
+        {
+            MonitorGlobal::Instance()->UnInit();
+        }
+        catch (System::Exception^ e)
+        {
+            error_message = ClrStringToStdWstring(e->Message);
+        }
     }
 
     void COpenHardwareMonitor::ResetAllValues()
@@ -419,7 +426,11 @@ namespace OpenHardwareMonitorApi
 
     void MonitorGlobal::UnInit()
     {
-        computer->Close();
+        if (computer != nullptr)
+        {
+            computer->Close();
+            computer = nullptr;
+        }
     }
 
 }

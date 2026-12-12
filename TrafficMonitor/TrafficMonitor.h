@@ -22,6 +22,7 @@
 #include "StrTable.h"
 #include "PluginUpdateHelper.h"
 #include "PluginInterface.h"
+#include "AppUpdater.h"
 
 // CTrafficMonitorApp:
 // 有关此类的实现，请参阅 TrafficMonitor.cpp
@@ -124,10 +125,30 @@ public:
     int GetDpi() const { return m_dpi; }
     void SetDPI(int dpi) { m_dpi = dpi; }
 
-    void CheckUpdate(bool message);     //检查更新，如果message为true，则在检查时弹出提示信息
-    void CheckUpdateInThread(bool message); //在后台线程中检查更新
-    //启动时检查更新线程函数
+    //检查更新的结果（作为WM_UPDATE_CHECK_DONE消息的lParam）
+    enum UpdateCheckResult
+    {
+        UCR_FAILED,         //检查失败
+        UCR_UP_TO_DATE,     //已是最新版本
+        UCR_AVAILABLE,      //有新版本
+        UCR_SKIPPED,        //有新版本，但用户选择了跳过这个版本
+    };
+
+    //检查更新（在后台线程中调用），完成后向主窗口发送WM_UPDATE_CHECK_DONE消息。manual为true表示用户手动检查
+    void CheckUpdate(bool manual);
+    void CheckUpdateInThread(bool manual); //在后台线程中检查更新
+    //检查更新线程函数
     static UINT CheckUpdateThreadFunc(LPVOID lpParam);
+
+    //获取最近一次检查更新得到的信息
+    CAppUpdater::UpdateInfo GetLatestUpdateInfo(std::wstring* error = nullptr);
+    //在后台线程中下载并安装最近一次检查到的更新，完成后向主窗口发送WM_UPDATE_INSTALL_DONE消息
+    void InstallUpdateInThread();
+    bool IsInstallingUpdate() const { return m_installing_update; }
+    //获取最近一次安装更新失败的原因
+    std::wstring GetUpdateInstallError();
+
+    std::wstring m_skip_update_version;     //用户选择跳过的版本
     static UINT InitOpenHardwareMonitorLibThreadFunc(LPVOID lpParam);
 
     bool SetAutoRun(bool auto_run, bool task_scheduler);
@@ -135,6 +156,20 @@ public:
 
     bool SetAutoRunByRegistry(bool auto_run);       //通过注册表实现开机自启动
     bool SetAutoRunByTaskScheduler(bool auto_run);  //通过任务计划实现开机自启动
+    void DeleteAutoRunRegistryValueQuietly();       //删除注册表中的开机自启动项（不弹出任何提示）
+
+    //启动时检查并修复开机自启动设置（exe被移动/更新后路径失效、旧版任务定义、需要管理员权限的程序无法通过注册表自启动等）
+    void RepairAutoRun();
+
+    //添加一条需要通知用户的消息（线程安全）。消息会写入日志，并由主窗口以通知区气泡的方式显示，不会弹出模态对话框
+    void AddUserNotice(const std::wstring& title, const std::wstring& message);
+    //取出一条待显示的通知消息，没有消息时返回false
+    bool PopUserNotice(std::wstring& title, std::wstring& message);
+    //把一条未能显示的通知放回队列的开头
+    void RequeueUserNotice(const std::wstring& title, const std::wstring& message);
+
+    //重新启动程序。新进程会等待当前进程退出后再启动
+    void RestartApplication(const std::wstring& extra_args = std::wstring());
 
     //获取系统信息文本
     CString GetSystemInfoString();
@@ -179,6 +214,12 @@ private:
     int m_dpi{ 96 };
 
     bool m_checking_update{ false };        //是否正在检查更新
+    bool m_installing_update{ false };      //是否正在安装更新
+    CCriticalSection m_update_critical;
+    CAppUpdater::UpdateInfo m_update_info;  //最近一次检查更新得到的信息
+    std::wstring m_update_error;            //最近一次检查更新失败的原因
+    std::wstring m_update_install_error;    //最近一次安装更新失败的原因
+    static UINT InstallUpdateThreadFunc(LPVOID lpParam);
 
     std::map<UINT, HICON> m_menu_icons;      //菜单图标资源。key是图标资源的ID，vlaue是图标的句柄
 
@@ -186,6 +227,15 @@ private:
 
     bool m_is_windows11_taskbar{ false };  //是否为Windows11的任务栏
     COLORREF m_theme_color{};
+
+    CCriticalSection m_notice_critical;
+    std::deque<std::pair<std::wstring, std::wstring>> m_user_notices;   //待显示的通知（标题，内容）
+
+    //处理已有实例正在运行的情况。如果已有实例已退出、无响应或卡在退出过程中，则尝试接管并返回true；如果已有一个正常运行的实例，返回false
+    bool AcquireSingleInstance(HANDLE hMutex, bool wait_for_exit);
+    //释放硬件监控库。限定等待时间，防止托管代码在退出时卡住导致进程无法退出
+    void ReleaseHardwareMonitor();
+    bool m_hardware_monitor_release_timeout{ false };
 
 // 重写
 public:

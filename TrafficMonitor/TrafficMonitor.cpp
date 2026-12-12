@@ -7,6 +7,7 @@
 #include "TrafficMonitorDlg.h"
 #include "crashtool.h"
 #include "UpdateHelper.h"
+#include "AppUpdater.h"
 #include "Test.h"
 #include "WIC.h"
 #include "auto_start_helper.h"
@@ -14,6 +15,8 @@
 #include "WindowsSettingHelper.h"
 #include "SkinManager.h"
 #include "SettingsHelper.h"
+#include "FilePathHelper.h"
+#include <TlHelp32.h>
 #ifndef DISABLE_WINDOWS_WEB_EXPERIENCE_DETECTOR
 #include "winrt/base.h"
 #endif
@@ -68,6 +71,7 @@ void CTrafficMonitorApp::LoadConfig()
 
     //常规设置
     m_general_data.check_update_when_start = ini.GetBool(_T("general"), _T("check_update_when_start"), true);
+    m_skip_update_version = ini.GetString(_T("general"), _T("skip_update_version"), L"");
     //m_general_data.allow_skin_cover_font = ini.GetBool(_T("general"), _T("allow_skin_cover_font"), true);
     //m_general_data.allow_skin_cover_text = ini.GetBool(_T("general"), _T("allow_skin_cover_text"), true);
     m_general_data.show_all_interface = ini.GetBool(L"general", L"show_all_interface", false);
@@ -293,6 +297,7 @@ void CTrafficMonitorApp::SaveConfig()
 
     //常规设置
     ini.WriteBool(_T("general"), _T("check_update_when_start"), m_general_data.check_update_when_start);
+    ini.WriteString(_T("general"), _T("skip_update_version"), m_skip_update_version);
     //ini.WriteBool(_T("general"), _T("allow_skin_cover_font"), m_general_data.allow_skin_cover_font);
     //ini.WriteBool(_T("general"), _T("allow_skin_cover_text"), m_general_data.allow_skin_cover_text);
     ini.WriteString(_T("general"), _T("language"), m_general_data.language.toConfigString());
@@ -529,94 +534,112 @@ void CTrafficMonitorApp::DPIFromWindow(CWnd* pWnd)
     m_dpi = GetDeviceCaps(hDC, LOGPIXELSY);
 }
 
-void CTrafficMonitorApp::CheckUpdate(bool message)
+void CTrafficMonitorApp::CheckUpdate(bool manual)
 {
     if (m_checking_update)      //如果还在检查更新，则直接返回
         return;
     CFlagLocker update_locker(m_checking_update);
-    CWaitCursor wait_cursor;
 
-    wstring version;        //程序版本
-    wstring link;           //下载链接
-    wstring contents_zh_cn; //更新内容（简体中文）
-    wstring contents_en;    //更新内容（English）
-    wstring contents_zh_tw; //更新内容（繁体中文）
-    CUpdateHelper update_helper;
-    update_helper.SetUpdateSource(static_cast<CUpdateHelper::UpdateSource>(m_general_data.update_source));
-    if (!update_helper.CheckForUpdate())
+    CAppUpdater::UpdateInfo info;
+    std::wstring error;
+    UpdateCheckResult result;
+    if (!CAppUpdater::FetchLatest(info, error))
     {
-        if (message)
-            AfxMessageBox(CCommon::LoadText(IDS_CHECK_UPDATE_FAILD), MB_OK | MB_ICONWARNING);
-        return;
+        result = UCR_FAILED;
+        if (m_debug_log)
+            CCommon::WriteLog((L"Check for update failed: " + error).c_str(), m_log_path.c_str());
     }
-    version = update_helper.GetVersion();
-#ifdef _M_X64
-    link = update_helper.GetLink64();
-#elif defined _M_ARM64EC
-    link = update_helper.GetLinkArm64ec();
-#else
-    link = update_helper.GetLink();
-#endif
-    contents_zh_cn = update_helper.GetContentsZhCn();
-    contents_en = update_helper.GetContentsEn();
-    contents_zh_tw = update_helper.GetContentsZhTw();
-    if (version.empty() || link.empty())
+    else if (CAppUpdater::CompareVersion(info.version, VERSION) > 0)
     {
-        if (message)
-        {
-            CString info = CCommon::LoadText(IDS_CHECK_UPDATE_ERROR);
-            info += _T("\r\nrow_data=");
-            info += std::to_wstring(update_helper.IsRowData()).c_str();
-
-            AfxMessageBox(info, MB_OK | MB_ICONWARNING);
-        }
-        return;
-    }
-    if (version > VERSION)      //如果服务器上的版本大于本地版本
-    {
-        CString info;
-        //根据语言设置选择对应语言版本的更新内容
-        wstring language_tag = m_str_table.GetLanguageInfo().bcp_47;
-        wstring contents_lan;
-        if (language_tag == L"zh-CN")
-            contents_lan = contents_zh_cn;
-        else if (language_tag == L"zh-TW")
-            contents_lan = contents_zh_tw;
+        //自动检查时，跳过用户选择忽略的版本；手动检查时总是提示
+        if (!manual && CAppUpdater::CompareVersion(info.version, m_skip_update_version) == 0)
+            result = UCR_SKIPPED;
         else
-            contents_lan = contents_en;
-        if (contents_lan.empty())
-            info.Format(CCommon::LoadText(IDS_UPDATE_AVLIABLE), version.c_str());
-        else
-            info.Format(CCommon::LoadText(IDS_UPDATE_AVLIABLE2), version.c_str(), contents_lan.c_str());
-
-        if (AfxMessageBox(info, MB_YESNO | MB_ICONQUESTION) == IDYES)
-        {
-            ShellExecute(NULL, _T("open"), link.c_str(), NULL, NULL, SW_SHOW);      //转到下载链接
-        }
+            result = UCR_AVAILABLE;
     }
     else
     {
-        if (message)
-            AfxMessageBox(CCommon::LoadText(IDS_ALREADY_UPDATED), MB_OK | MB_ICONINFORMATION);
+        result = UCR_UP_TO_DATE;
     }
+
+    {
+        CSingleLock sync(&m_update_critical, TRUE);
+        m_update_info = info;
+        m_update_error = error;
+    }
+
+    //通知主窗口（在主线程中显示提示，不在后台线程中弹出对话框）
+    CWnd* pMainWnd = m_pMainWnd;
+    HWND hMainWnd = (pMainWnd != nullptr ? pMainWnd->GetSafeHwnd() : NULL);
+    if (hMainWnd != NULL && ::IsWindow(hMainWnd))
+        ::PostMessage(hMainWnd, WM_UPDATE_CHECK_DONE, manual, result);
 }
 
-void CTrafficMonitorApp::CheckUpdateInThread(bool message)
+void CTrafficMonitorApp::CheckUpdateInThread(bool manual)
 {
-    AfxBeginThread(CheckUpdateThreadFunc, (LPVOID)message);
+    AfxBeginThread(CheckUpdateThreadFunc, (LPVOID)manual);
 }
 
 UINT CTrafficMonitorApp::CheckUpdateThreadFunc(LPVOID lpParam)
 {
     CCommon::SetThreadLanguage(theApp.m_general_data.language.language_id);     //设置线程语言
-#ifndef _DEBUG      //DEBUG下不在启动时检查更新
-    theApp.CheckUpdate(lpParam);        //检查更新
+    bool manual = (lpParam != nullptr);
+#ifdef _DEBUG
+    //DEBUG下不自动检查更新
+    if (manual)
 #endif
+        theApp.CheckUpdate(manual);        //检查更新
     //检测插件更新
     if (!theApp.m_plugins.GetPlugins().empty())
     {
         theApp.m_plugin_update.CheckForUpdate();
     }
+    return 0;
+}
+
+CAppUpdater::UpdateInfo CTrafficMonitorApp::GetLatestUpdateInfo(std::wstring* error)
+{
+    CSingleLock sync(&m_update_critical, TRUE);
+    if (error != nullptr)
+        *error = m_update_error;
+    return m_update_info;
+}
+
+std::wstring CTrafficMonitorApp::GetUpdateInstallError()
+{
+    CSingleLock sync(&m_update_critical, TRUE);
+    return m_update_install_error;
+}
+
+void CTrafficMonitorApp::InstallUpdateInThread()
+{
+    if (m_installing_update)
+        return;
+    m_installing_update = true;
+    AfxBeginThread(InstallUpdateThreadFunc, nullptr);
+}
+
+UINT CTrafficMonitorApp::InstallUpdateThreadFunc(LPVOID lpParam)
+{
+    CAppUpdater::UpdateInfo info = theApp.GetLatestUpdateInfo();
+    std::wstring error;
+    bool succeed = CAppUpdater::DownloadAndInstall(info, theApp.m_module_dir, error);
+    {
+        CSingleLock sync(&theApp.m_update_critical, TRUE);
+        theApp.m_update_install_error = error;
+    }
+    CString log_info;
+    if (succeed)
+        log_info.Format(_T("Update %s installed."), info.version.c_str());
+    else
+        log_info.Format(_T("Failed to install update %s: %s"), info.version.c_str(), error.c_str());
+    CCommon::WriteLog(log_info, theApp.m_log_path.c_str());
+    theApp.m_installing_update = false;
+
+    CWnd* pMainWnd = theApp.m_pMainWnd;
+    HWND hMainWnd = (pMainWnd != nullptr ? pMainWnd->GetSafeHwnd() : NULL);
+    if (hMainWnd != NULL && ::IsWindow(hMainWnd))
+        ::PostMessage(hMainWnd, WM_UPDATE_INSTALL_DONE, succeed, 0);
     return 0;
 }
 
@@ -627,7 +650,15 @@ UINT CTrafficMonitorApp::InitOpenHardwareMonitorLibThreadFunc(LPVOID lpParam)
     theApp.m_pMonitor = OpenHardwareMonitorApi::CreateInstance();
     if (theApp.m_pMonitor == nullptr)
     {
-        AfxMessageBox(OpenHardwareMonitorApi::GetErrorMessage().c_str(), MB_ICONERROR | MB_OK);
+        //不要在后台线程中弹出模态对话框（没有父窗口，开机时常常被其他窗口遮挡）。改为通过通知区气泡提示，并写入日志
+        std::wstring error_info = CCommon::LoadText(IDS_HARDWARE_MONITOR_INIT_FAILED).GetString();
+        std::wstring error_detail = OpenHardwareMonitorApi::GetErrorMessage();
+        if (!error_detail.empty())
+        {
+            error_info += L"\r\n";
+            error_info += error_detail;
+        }
+        theApp.AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR).GetString(), error_info);
     }
     //设置硬件监控的启用状态
     theApp.UpdateOpenHardwareMonitorEnableState();
@@ -677,9 +708,9 @@ bool CTrafficMonitorApp::GetAutoRun(wstring* auto_run_path, bool task_scheduler)
                 //保存路径
                 *auto_run_path = buff;
                 //去掉前后的引号
-                if (auto_run_path->front() == L'\"')
+                if (!auto_run_path->empty() && auto_run_path->front() == L'\"')
                     *auto_run_path = auto_run_path->substr(1);
-                if (auto_run_path->back() = L'\"')
+                if (!auto_run_path->empty() && auto_run_path->back() == L'\"')
                     auto_run_path->pop_back();
             }
             return (m_module_path_reg == buff); //如果“TrafficMonitor”的值是当前程序的路径，就返回true，否则返回false
@@ -729,15 +760,291 @@ bool CTrafficMonitorApp::SetAutoRunByRegistry(bool auto_run)
 
 bool CTrafficMonitorApp::SetAutoRunByTaskScheduler(bool auto_run)
 {
-    bool succeed = delete_auto_start_task_for_this_user();     //先删除开机自启动
-    if (auto_run)
-    {
-        //通过计划任务设置开机自启动项时删除注册表中的自启动项
-        SetAutoRunByRegistry(false);
+    if (!auto_run)
+        return delete_auto_start_task_for_this_user();
 
-        succeed = create_auto_start_task_for_this_user(true);
-    }
+    //先创建（或更新）任务，成功后再删除注册表中的自启动项。如果创建失败，原来的自启动设置保持不变
+    //只有当前进程具有管理员权限时才能创建以最高权限运行的任务
+    bool succeed = create_auto_start_task_for_this_user(is_process_elevated());
+    if (succeed)
+        DeleteAutoRunRegistryValueQuietly();
     return succeed;
+}
+
+void CTrafficMonitorApp::DeleteAutoRunRegistryValueQuietly()
+{
+    CRegKey key;
+    if (key.Open(HKEY_CURRENT_USER, _T("Software\\Microsoft\\Windows\\CurrentVersion\\Run")) == ERROR_SUCCESS)
+        key.DeleteValue(APP_NAME);
+}
+
+static std::wstring StripQuotes(std::wstring path)
+{
+    if (!path.empty() && path.front() == L'\"')
+        path = path.substr(1);
+    if (!path.empty() && path.back() == L'\"')
+        path.pop_back();
+    return path;
+}
+
+static bool IsSamePath(const std::wstring& a, const std::wstring& b)
+{
+    return _wcsicmp(StripQuotes(a).c_str(), StripQuotes(b).c_str()) == 0;
+}
+
+void CTrafficMonitorApp::RepairAutoRun()
+{
+    //任务计划程序需要COM。如果线程已经以其他模式初始化，CoInitializeEx会返回RPC_E_CHANGED_MODE，此时COM仍然可用
+    HRESULT hr_com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    //1. 任务计划中的自启动项
+    AutoStartTaskInfo task = query_auto_start_task_for_this_user();
+    if (task.exists && task.enabled)
+    {
+        bool path_is_current = IsSamePath(task.path, m_module_path);
+        bool old_target_missing = !task.path.empty() && !CCommon::FileExist(StripQuotes(task.path).c_str());
+        if ((path_is_current && !task.current_definition) || (!path_is_current && old_target_missing))
+        {
+            //exe被移动或更新到了新的位置（原路径已不存在），或者任务是由旧版本创建的，重新创建任务
+            if (SetAutoRunByTaskScheduler(true))
+            {
+                CString log_info;
+                log_info.Format(_T("Auto run task repaired. Old path: %s, new path: %s"), task.path.c_str(), m_module_path.c_str());
+                CCommon::WriteLog(log_info, m_log_path.c_str());
+            }
+        }
+    }
+
+    //2. 注册表中的自启动项
+    wstring reg_path;
+    bool reg_exists{};
+    {
+        CRegKey key;
+        if (key.Open(HKEY_CURRENT_USER, _T("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), KEY_READ) == ERROR_SUCCESS)
+        {
+            wchar_t buff[MAX_PATH * 2]{};
+            ULONG size{ MAX_PATH * 2 };
+            if (key.QueryStringValue(APP_NAME, buff, &size) == ERROR_SUCCESS)
+            {
+                reg_exists = true;
+                reg_path = StripQuotes(buff);
+            }
+        }
+    }
+    if (reg_exists)
+    {
+        bool path_is_current = IsSamePath(reg_path, m_module_path);
+        bool old_target_missing = !reg_path.empty() && !CCommon::FileExist(reg_path.c_str());
+        if (path_is_current || old_target_missing)
+        {
+#ifndef WITHOUT_TEMPERATURE
+            //完整版需要管理员权限运行，Windows不会通过注册表的Run项自动提权启动程序，导致开机自启动静默失败。
+            //因此将其迁移到任务计划程序
+            if (is_process_elevated() && SetAutoRunByTaskScheduler(true))     //SetAutoRunByTaskScheduler会同时删除注册表项
+            {
+                CCommon::WriteLog(_T("Auto run migrated from registry to task scheduler."), m_log_path.c_str());
+            }
+#else
+            if (!path_is_current)
+            {
+                SetAutoRunByRegistry(true);
+                CString log_info;
+                log_info.Format(_T("Auto run registry entry repaired. Old path: %s, new path: %s"), reg_path.c_str(), m_module_path.c_str());
+                CCommon::WriteLog(log_info, m_log_path.c_str());
+            }
+#endif
+        }
+    }
+
+    if (SUCCEEDED(hr_com))
+        CoUninitialize();
+}
+
+static bool IsMutexAcquired(DWORD wait_result)
+{
+    //WAIT_ABANDONED表示之前的持有者在未释放的情况下退出（例如崩溃），此时互斥量的所有权同样归当前线程
+    return wait_result == WAIT_OBJECT_0 || wait_result == WAIT_ABANDONED;
+}
+
+//进程已经运行的时间（毫秒）
+static ULONGLONG GetProcessAgeMs(HANDLE hProcess)
+{
+    FILETIME creation{}, exit_time{}, kernel{}, user{};
+    if (!GetProcessTimes(hProcess, &creation, &exit_time, &kernel, &user))
+        return 0;
+    FILETIME now_ft{};
+    GetSystemTimeAsFileTime(&now_ft);
+    ULARGE_INTEGER c, n;
+    c.LowPart = creation.dwLowDateTime; c.HighPart = creation.dwHighDateTime;
+    n.LowPart = now_ft.dwLowDateTime; n.HighPart = now_ft.dwHighDateTime;
+    if (n.QuadPart <= c.QuadPart)
+        return 0;
+    return (n.QuadPart - c.QuadPart) / 10000;
+}
+
+//获取进程exe的完整路径
+static std::wstring GetProcessImagePath(HANDLE hProcess)
+{
+    wchar_t path[MAX_PATH * 2]{};
+    DWORD size = MAX_PATH * 2;
+    if (QueryFullProcessImageNameW(hProcess, 0, path, &size))
+        return path;
+    return std::wstring();
+}
+
+//进程是否有可见的顶级窗口（例如在主窗口创建之前弹出的消息框）
+static bool ProcessHasVisibleWindow(DWORD pid)
+{
+    struct Param { DWORD pid; bool found; } param{ pid, false };
+    EnumWindows([](HWND hWnd, LPARAM lParam) -> BOOL {
+        Param* p = reinterpret_cast<Param*>(lParam);
+        DWORD window_pid{};
+        GetWindowThreadProcessId(hWnd, &window_pid);
+        if (window_pid == p->pid && IsWindowVisible(hWnd))
+        {
+            p->found = true;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&param));
+    return param.found;
+}
+
+bool CTrafficMonitorApp::AcquireSingleInstance(HANDLE hMutex, bool wait_for_exit)
+{
+    //由重启或更新流程启动：等待旧实例退出
+    if (wait_for_exit)
+    {
+        if (IsMutexAcquired(WaitForSingleObject(hMutex, 20000)))
+            return true;
+    }
+
+    //在一段时间内反复检查已有实例。只要它的主窗口能响应消息，就认为它在正常运行。
+    //主线程可能会因为正常的原因短暂阻塞（例如从睡眠中恢复、磁盘繁忙），因此需要持续无响应约20秒才认为它卡住了
+    const DWORD PROBE_TIME_MS = 20000;
+    ULONGLONG start_tick = GetTickCount64();
+    HWND exist_wnd{};
+    while (true)
+    {
+        exist_wnd = ::FindWindow(APP_CLASS_NAME, NULL);
+        if (exist_wnd != NULL)
+        {
+            DWORD_PTR result{};
+            if (::SendMessageTimeout(exist_wnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &result) != 0)
+                return false;       //已有一个正常运行的实例
+        }
+        //已有实例退出了
+        if (IsMutexAcquired(WaitForSingleObject(hMutex, 1000)))
+            return true;
+        if (GetTickCount64() - start_tick > PROBE_TIME_MS)
+            break;
+    }
+
+    //找出卡住的旧实例：只处理和当前程序是同一个exe文件（同一路径）、在同一个会话中、运行时间超过60秒的进程。
+    //没有主窗口的进程，如果它有其他可见窗口（例如启动时的消息框），说明它在等待用户操作，也不处理
+    const ULONGLONG STALE_PROCESS_AGE_MS = 60 * 1000;
+    std::vector<DWORD> candidate_pids;
+    DWORD current_session{};
+    ProcessIdToSessionId(GetCurrentProcessId(), &current_session);
+    if (exist_wnd != NULL)
+    {
+        DWORD pid{};
+        GetWindowThreadProcessId(exist_wnd, &pid);
+        if (pid != 0 && pid != GetCurrentProcessId())
+            candidate_pids.push_back(pid);
+    }
+    else
+    {
+        std::wstring exe_name = CFilePathHelper(m_module_path).GetFileName();
+        HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (hSnapshot != INVALID_HANDLE_VALUE)
+        {
+            PROCESSENTRY32W pe{ sizeof(PROCESSENTRY32W) };
+            if (Process32FirstW(hSnapshot, &pe))
+            {
+                do
+                {
+                    DWORD session{};
+                    if (pe.th32ProcessID != GetCurrentProcessId() && _wcsicmp(pe.szExeFile, exe_name.c_str()) == 0
+                        && ProcessIdToSessionId(pe.th32ProcessID, &session) && session == current_session
+                        && !ProcessHasVisibleWindow(pe.th32ProcessID))
+                    {
+                        candidate_pids.push_back(pe.th32ProcessID);
+                    }
+                } while (Process32NextW(hSnapshot, &pe));
+            }
+            CloseHandle(hSnapshot);
+        }
+    }
+
+    bool terminated_any{};
+    for (DWORD pid : candidate_pids)
+    {
+        HANDLE hProcess = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+        if (hProcess == NULL)
+            continue;
+        //完整版和Lite版的exe文件名相同，但互斥量不同。只结束同一路径的exe，避免误杀其他版本或其他目录中的副本
+        if (IsSamePath(GetProcessImagePath(hProcess), m_module_path) && GetProcessAgeMs(hProcess) >= STALE_PROCESS_AGE_MS)
+        {
+            CString log_info;
+            log_info.Format(_T("A previous TrafficMonitor instance (pid %u) has not responded for %u seconds or is stuck while exiting. It will be terminated."), pid, PROBE_TIME_MS / 1000);
+            CCommon::WriteLog(log_info, m_log_path.c_str());
+            //退出代码使用0，避免任务计划程序认为任务失败而重新启动
+            if (TerminateProcess(hProcess, 0))
+            {
+                WaitForSingleObject(hProcess, 5000);
+                terminated_any = true;
+            }
+        }
+        CloseHandle(hProcess);
+    }
+
+    if (terminated_any && IsMutexAcquired(WaitForSingleObject(hMutex, 5000)))
+        return true;
+    return false;
+}
+
+void CTrafficMonitorApp::AddUserNotice(const std::wstring& title, const std::wstring& message)
+{
+    CCommon::WriteLog((title + L": " + message).c_str(), m_log_path.c_str());
+    CSingleLock sync(&m_notice_critical, TRUE);
+    m_user_notices.emplace_back(title, message);
+}
+
+bool CTrafficMonitorApp::PopUserNotice(std::wstring& title, std::wstring& message)
+{
+    CSingleLock sync(&m_notice_critical, TRUE);
+    if (m_user_notices.empty())
+        return false;
+    title = m_user_notices.front().first;
+    message = m_user_notices.front().second;
+    m_user_notices.pop_front();
+    return true;
+}
+
+void CTrafficMonitorApp::RequeueUserNotice(const std::wstring& title, const std::wstring& message)
+{
+    CSingleLock sync(&m_notice_critical, TRUE);
+    if (m_user_notices.size() < 20)
+        m_user_notices.emplace_front(title, message);
+}
+
+void CTrafficMonitorApp::RestartApplication(const std::wstring& extra_args)
+{
+    std::wstring args = L"--wait-for-exit";
+    if (!extra_args.empty())
+    {
+        args += L' ';
+        args += extra_args;
+    }
+    SHELLEXECUTEINFO sei{ sizeof(SHELLEXECUTEINFO) };
+    sei.fMask = SEE_MASK_NOASYNC;
+    sei.lpFile = m_module_path.c_str();
+    sei.lpParameters = args.c_str();
+    sei.lpDirectory = m_module_dir.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteEx(&sei) && m_pMainWnd != nullptr)
+        m_pMainWnd->PostMessage(WM_COMMAND, ID_APP_EXIT);
 }
 
 CString CTrafficMonitorApp::GetSystemInfoString()
@@ -986,10 +1293,13 @@ BOOL CTrafficMonitorApp::InitInstance()
 #else
     mutex_name = _T("TrafficMonitor-1419J3XLKL1w8OZc");
 #endif
+    //由重启/更新流程启动时，命令行中带有--wait-for-exit，此时等待旧进程退出后再继续
+    std::wstring cmd_line{ m_lpCmdLine != nullptr ? m_lpCmdLine : L"" };
+    bool wait_for_exit = (cmd_line.find(L"--wait-for-exit") != std::wstring::npos);
     HANDLE hMutex = ::CreateMutex(NULL, TRUE, mutex_name);
     if (hMutex != NULL)
     {
-        if (GetLastError() == ERROR_ALREADY_EXISTS)
+        if (GetLastError() == ERROR_ALREADY_EXISTS && !AcquireSingleInstance(hMutex, wait_for_exit))
         {
             //char buff[128];
             //string cmd_line_str{ CCommon::UnicodeToStr(cmd_line.c_str()) };
@@ -1023,12 +1333,18 @@ BOOL CTrafficMonitorApp::InitInstance()
 
     //载入插件
     LoadPluginDisabledSettings();
+    CRASHREPORT::SetCrashCallback(&CPluginManager::RecordCrash);    //崩溃发生在插件中时记录该插件
     m_plugins.LoadPlugins();
 
     //从ini文件载入设置
     LoadConfig();
 
     m_taskbar_default_style.LoadConfig();
+
+#ifndef _DEBUG
+    //检查并修复开机自启动设置
+    RepairAutoRun();
+#endif
 
     //SaveConfig();
 
@@ -1063,11 +1379,13 @@ BOOL CTrafficMonitorApp::InitInstance()
     // 例如修改为公司或组织名
     //SetRegistryKey(_T("应用程序向导生成的本地应用程序"));        //暂不使用注册表保存数据
 
-    //启动时检查更新
-    if (m_general_data.check_update_when_start)
-    {
-        CheckUpdateInThread(false);
-    }
+    //启动时检查更新改为在主窗口创建后由主窗口的定时器发起（见CTrafficMonitorDlg::OnTimer），避免开机时网络还未就绪，
+    //并确保检查结果可以发送到主窗口
+
+    //删除上次更新留下的旧文件
+    CAppUpdater::CleanupAfterUpdate(m_module_dir);
+    if (cmd_line.find(L"--updated") != std::wstring::npos)
+        AddUserNotice(CCommon::LoadText(IDS_TRAFFICMONITOR).GetString(), CCommon::LoadTextFormat(IDS_UPDATE_INSTALLED, { VERSION }).GetString());
 
 #ifndef WITHOUT_TEMPERATURE
     //检测是否安装.net framework 4.5
@@ -1364,32 +1682,80 @@ void CTrafficMonitorApp::OnFrequentyAskedQuestions()
 
 void CTrafficMonitorApp::OnUpdateLog()
 {
-    // TODO: 在此添加命令处理程序代码
-    CString url_domain;
-    if (static_cast<CUpdateHelper::UpdateSource>(m_general_data.update_source) == CUpdateHelper::UpdateSource::GiteeSource)
-        url_domain = _T("gitee.com");
-    else
-        url_domain = _T("github.com");
-    wstring language_tag = m_str_table.GetLanguageInfo().bcp_47;
-    CString file_name;
-    if (language_tag == L"zh-CN")
-        file_name = _T("update_log.md");
-    else if (language_tag == L"zh-TW")
-        file_name = _T("update_log_zh-tw.md");
-    else
-        file_name = _T("update_log_en-us.md");
-    CString url;
-    url.Format(_T("https://%s/zhongyang219/TrafficMonitor/blob/master/UpdateLog/%s"), url_domain.GetString(), file_name.GetString());
-    ShellExecute(NULL, _T("open"), url, NULL, NULL, SW_SHOW);
+    //本分支的更新内容记录在GitHub发行版中
+    std::wstring url = std::wstring(L"https://github.com/") + UPDATE_GITHUB_REPO + L"/releases";
+    ShellExecute(NULL, _T("open"), url.c_str(), NULL, NULL, SW_SHOW);
 }
 
 
+void CTrafficMonitorApp::ReleaseHardwareMonitor()
+{
+#ifndef WITHOUT_TEMPERATURE
+    //把硬件监控对象从全局变量中取出。如果初始化线程仍持有锁（初始化尚未完成），不要无限等待
+    //注意：CCriticalSection::Lock不支持超时，因此使用TryEnterCriticalSection轮询
+    std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor> monitor;
+    bool locked{};
+    for (int i = 0; i < 100; i++)
+    {
+        if (::TryEnterCriticalSection(&m_minitor_lib_critical.m_sect))
+        {
+            locked = true;
+            break;
+        }
+        ::Sleep(50);
+    }
+    if (!locked)
+    {
+        m_hardware_monitor_release_timeout = true;
+        CCommon::WriteLog(_T("Hardware monitor library is still busy at exit."), m_log_path.c_str());
+        return;
+    }
+    monitor.swap(m_pMonitor);
+    ::LeaveCriticalSection(&m_minitor_lib_critical.m_sect);
+    if (monitor == nullptr)
+        return;
+
+    //在单独的线程中释放（会调用LibreHardwareMonitor的Computer.Close()），限定等待时间
+    auto* p_monitor = new std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor>(std::move(monitor));
+    HANDLE hThread = ::CreateThread(nullptr, 0, [](LPVOID param) -> DWORD {
+        auto* p = static_cast<std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor>*>(param);
+        delete p;
+        return 0;
+    }, p_monitor, 0, nullptr);
+    if (hThread == NULL)
+    {
+        delete p_monitor;
+        return;
+    }
+    if (WaitForSingleObject(hThread, 5000) == WAIT_TIMEOUT)
+    {
+        m_hardware_monitor_release_timeout = true;
+        CCommon::WriteLog(_T("Releasing the hardware monitor library timed out."), m_log_path.c_str());
+    }
+    CloseHandle(hThread);
+#endif
+}
+
 int CTrafficMonitorApp::ExitInstance()
 {
+    //在全局对象析构之前（此时CLR仍然可用）显式释放硬件监控库，避免退出时卡住导致进程残留
+    ReleaseHardwareMonitor();
+
     // 释放GDI+
     Gdiplus::GdiplusShutdown(m_gdiplusToken);
 
-    return CWinApp::ExitInstance();
+    CWinApp::ExitInstance();
+
+    //对话框程序的CWinApp::ExitInstance返回最后一条消息的wParam，正常退出时也可能不是0。
+    //任务计划程序可能会把非0的退出代码当作失败而重新启动程序，因此正常退出时始终返回0
+    const int exit_code = 0;
+
+    //如果硬件监控库无法正常释放，直接结束进程，否则进程会残留在后台，并阻止下次启动
+    //（设置和流量数据在主窗口关闭时已保存）
+    if (m_hardware_monitor_release_timeout)
+        ::TerminateProcess(::GetCurrentProcess(), exit_code);
+
+    return exit_code;
 }
 
 int CTrafficMonitorApp::GetAPIVersion()

@@ -1,109 +1,163 @@
-name: Release CI
+name: Build and Release
+
+# Every push / pull request builds all editions so a broken build is caught early.
+# Pushing a tag like v1.86.1 additionally publishes a GitHub Release with:
+#   - one zip per edition (full/lite x x64/x86, lite arm64ec)
+#   - update.xml, which the in-app updater reads from
+#     https://github.com/<owner>/<repo>/releases/latest/download/update.xml
+# The tag must match VERSION in TrafficMonitor/stdafx.h (without the leading "v").
+
 on:
   push:
+    branches: ['**']
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-
-  x64_build:
+  build:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: full_x64
+            sln: TrafficMonitor.sln
+            configuration: Release
+            platform: x64
+            out: Bin/x64/Release
+          - tag: full_x86
+            sln: TrafficMonitor.sln
+            configuration: Release
+            platform: x86
+            out: Bin/Release
+          - tag: lite_x64
+            sln: TrafficMonitor_Lite.sln
+            configuration: Release (lite)
+            platform: x64
+            out: Bin/x64/Release (lite)
+          - tag: lite_x86
+            sln: TrafficMonitor_Lite.sln
+            configuration: Release (lite)
+            platform: x86
+            out: Bin/Release (lite)
+          - tag: lite_arm64ec
+            sln: TrafficMonitor_Lite.sln
+            configuration: Release (lite)
+            platform: ARM64EC
+            out: Bin/ARM64EC/Release (lite)
 
     steps:
-    - uses: actions/checkout@v3
-      
+    - uses: actions/checkout@v4
+
     - name: Add msbuild to PATH
       uses: microsoft/setup-msbuild@v2
-      
-    - name: Run msbuild
-      run: msbuild TrafficMonitor_Lite.sln -p:configuration="Release (lite)" -p:platform=x64 -p:platformToolset=v143
-      
-    - name: Get current time
-      uses: josStorer/get-current-time@v2.0.2
-      id: current-time
-      with:
-        format: YYYYMMDD_HHmmss
-        utcOffset: "+08:00"
-      
-    - name : Upload artifact
+
+    - name: Build
+      shell: pwsh
+      run: |
+        msbuild "${{ matrix.sln }}" -m -nodeReuse:false -p:Configuration="${{ matrix.configuration }}" -p:Platform=${{ matrix.platform }} -p:PlatformToolset=v143
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Package
+      shell: pwsh
+      run: |
+        $version = (Select-String -Path TrafficMonitor/stdafx.h -Pattern '#define VERSION L"([^"]+)"').Matches[0].Groups[1].Value
+        $stage = "package/TrafficMonitor"
+        New-Item -ItemType Directory -Force $stage | Out-Null
+        $out = "${{ matrix.out }}"
+        Copy-Item "$out/TrafficMonitor.exe" $stage
+        # Runtime DLLs (hardware monitor wrapper, LibreHardwareMonitor and its dependencies); never the demo plugin
+        Get-ChildItem "$out" -Filter *.dll | Where-Object { $_.Name -notlike 'PluginDemo*' } | Copy-Item -Destination $stage
+        # Skins (the xml_test skin is only for development)
+        New-Item -ItemType Directory -Force "$stage/skins" | Out-Null
+        Get-ChildItem TrafficMonitor/skins -Directory | Where-Object { $_.Name -ne 'xml_test' } | Copy-Item -Destination "$stage/skins" -Recurse
+        Copy-Item LICENSE $stage
+        $zip = "TrafficMonitor_V${version}_${{ matrix.tag }}.zip"
+        Push-Location package
+        # -mcu=on: store file names as UTF-8 (skin folder names are not ASCII)
+        7z a -tzip -mcu=on "../$zip" TrafficMonitor | Out-Null
+        Pop-Location
+        if (-not (Test-Path $zip)) { throw "Packaging failed" }
+        "ZIP_NAME=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+    - name: Upload package
       uses: actions/upload-artifact@v4
       with:
-        name: x64_${{ steps.current-time.outputs.formattedTime }}_TrafficMonitor
-        path: |
-          Bin/x64/Release (lite)/TrafficMonitor.exe
-          Bin/x64/Release (lite)/*.dll
+        name: ${{ matrix.tag }}
+        path: ${{ env.ZIP_NAME }}
 
-    - name : Upload pdb files
+    - name: Upload pdb files
       uses: actions/upload-artifact@v4
       with:
-        name: x64_${{ steps.current-time.outputs.formattedTime }}_pdb
-        path: Bin/x64/Release (lite)/*.pdb
+        name: ${{ matrix.tag }}_pdb
+        path: ${{ matrix.out }}/*.pdb
 
-  x86_build:
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
     runs-on: windows-latest
-
+    permissions:
+      contents: write
     steps:
-    - uses: actions/checkout@v3
-      
-    - name: Add msbuild to PATH
-      uses: microsoft/setup-msbuild@v2
-      
-    - name: Run msbuild
-      run: msbuild TrafficMonitor_Lite.sln -p:configuration="Release (lite)" -p:platform=x86 -p:platformToolset=v143
-      
-    - name: Get current time
-      uses: josStorer/get-current-time@v2.0.2
-      id: current-time
+    - uses: actions/checkout@v4
       with:
-        format: YYYYMMDD_HHmmss
-        utcOffset: "+08:00"
-      
-    - name : Upload artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: x86_${{ steps.current-time.outputs.formattedTime }}_TrafficMonitor
-        path: |
-          Bin/Release (lite)/TrafficMonitor.exe
-          Bin/Release (lite)/*.dll
-      
-    - name : Upload pdb files
-      uses: actions/upload-artifact@v4
-      with:
-        name: x86_${{ steps.current-time.outputs.formattedTime }}_pdb
-        path: Bin/Release (lite)/*.pdb
+        fetch-depth: 0
 
-  arm64ec_build:
-    runs-on: windows-latest
-
-    steps:
-    - uses: actions/checkout@v3
-      
-    - name: Add msbuild to PATH
-      uses: microsoft/setup-msbuild@v2
-      
-    - name: Run msbuild
-      run: msbuild TrafficMonitor_Lite.sln -p:configuration="Release (lite)" -p:platform=ARM64EC -p:platformToolset=v143
-      
-    - name: Get current time
-      uses: josStorer/get-current-time@v2.0.2
-      id: current-time
+    - name: Download packages
+      uses: actions/download-artifact@v4
       with:
-        format: YYYYMMDD_HHmmss
-        utcOffset: "+08:00"
+        path: artifacts
+        merge-multiple: true
 
-    # - name: Move dll file path 
-    #   run: mv Bin/x64/Release/*.dll  Bin/ARM64EC/Release/
+    - name: Collect zips
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force dist | Out-Null
+        Get-ChildItem artifacts -Filter *.zip | Copy-Item -Destination dist
+        Get-ChildItem dist
 
-    - name : Upload artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: arm64EC_${{ steps.current-time.outputs.formattedTime }}_TrafficMonitor
-        path: |
-          Bin/ARM64EC/Release (lite)/TrafficMonitor.exe
-          Bin/ARM64EC/Release (lite)/*.dll
+    - name: Check version and generate update.xml
+      shell: pwsh
+      run: |
+        $tag = "${{ github.ref_name }}"
+        $version = (Select-String -Path TrafficMonitor/stdafx.h -Pattern '#define VERSION L"([^"]+)"').Matches[0].Groups[1].Value
+        if ($tag -ne "v$version") { throw "Tag $tag does not match VERSION $version in TrafficMonitor/stdafx.h" }
 
-    - name : Upload pdb files
-      uses: actions/upload-artifact@v4
-      with:
-        name: arm64EC_${{ steps.current-time.outputs.formattedTime }}_pdb
-        path: Bin/ARM64EC/Release (lite)/*.pdb
+        $repo = "${{ github.repository }}"
+        # Release notes: the annotated tag message, or the commit subjects since the previous tag
+        $notes = (git tag -l --format='%(contents)' $tag) -join "`n"
+        if ([string]::IsNullOrWhiteSpace($notes)) {
+          $prev = git describe --tags --abbrev=0 "$tag^" 2>$null
+          if ($prev) { $notes = (git log --format='- %s' "$prev..$tag") -join "`n" } else { $notes = "" }
+        }
+        $notes.Trim() | Out-File -FilePath notes.md -Encoding utf8
+
+        function Escape([string]$s) { [System.Security.SecurityElement]::Escape($s) }
+        $xml = "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<update>`n"
+        $xml += "  <version>$version</version>`n"
+        $xml += "  <release_page>https://github.com/$repo/releases/tag/$tag</release_page>`n"
+        # The app turns \n back into line breaks
+        $xml += "  <notes>$(Escape ($notes.Trim() -replace "`r?`n", '\n'))</notes>`n"
+        foreach ($zip in Get-ChildItem dist -Filter *.zip) {
+          if ($zip.BaseName -notmatch '_(full|lite)_(x64|x86|arm64ec)$') { continue }
+          $packageTag = "$($Matches[1])_$($Matches[2])"
+          $sha = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower()
+          $url = "https://github.com/$repo/releases/download/$tag/$($zip.Name)"
+          $xml += "  <$packageTag><url>$url</url><sha256>$sha</sha256></$packageTag>`n"
+          "$sha  $($zip.Name)" | Out-File -FilePath dist/SHA256SUMS.txt -Append -Encoding ascii
+        }
+        $xml += "</update>`n"
+        [System.IO.File]::WriteAllText("$PWD/dist/update.xml", $xml, (New-Object System.Text.UTF8Encoding($false)))
+        Get-Content dist/update.xml
+
+    - name: Create release
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+        gh release create "${{ github.ref_name }}" $files --title "TrafficMonitor ${{ github.ref_name }}" --notes-file notes.md
