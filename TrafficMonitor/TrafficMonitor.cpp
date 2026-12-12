@@ -696,14 +696,14 @@ static int HardwareMonitorExceptionFilter(DWORD code, DWORD* out_code)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-static bool CreateHardwareMonitorSafe(std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor>* monitor, std::wstring* error, DWORD* exception_code)
+static bool CreateHardwareMonitorSafe(std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor>* monitor, std::wstring* error, DWORD* seh_code)
 {
     __try
     {
         CreateHardwareMonitorImpl(monitor, error);
         return true;
     }
-    __except (HardwareMonitorExceptionFilter(GetExceptionCode(), exception_code))
+    __except (HardwareMonitorExceptionFilter(GetExceptionCode(), seh_code))
     {
         return false;
     }
@@ -736,12 +736,12 @@ UINT CTrafficMonitorApp::InitOpenHardwareMonitorLibThreadFunc(LPVOID lpParam)
 #ifndef WITHOUT_TEMPERATURE
     CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
     std::wstring error_detail;
-    DWORD exception_code{};
-    if (!CreateHardwareMonitorSafe(&theApp.m_pMonitor, &error_detail, &exception_code))
+    DWORD seh_code{};
+    if (!CreateHardwareMonitorSafe(&theApp.m_pMonitor, &error_detail, &seh_code))
     {
         theApp.m_pMonitor = nullptr;
         wchar_t buff[128];
-        swprintf_s(buff, L"OpenHardwareMonitorApi.dll or one of its dependencies could not be loaded (exception 0x%08X).", exception_code);
+        swprintf_s(buff, L"OpenHardwareMonitorApi.dll or one of its dependencies could not be loaded (exception 0x%08X).", seh_code);
         error_detail = buff;
     }
     if (theApp.m_pMonitor == nullptr)
