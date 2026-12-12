@@ -5,6 +5,7 @@
 #include "stdafx.h"
 #include "TrafficMonitor.h"
 #include "TrafficMonitorDlg.h"
+#include "NetInterfaceHelper.h"
 #include "afxdialogex.h"
 #include <afxtaskdialog.h>
 #include "Test.h"
@@ -383,24 +384,31 @@ void CTrafficMonitorDlg::GetScreenSize()
 
 void CTrafficMonitorDlg::AutoSelect()
 {
-    unsigned __int64 max_in_out_bytes{};
-    unsigned __int64 in_out_bytes;
-    //m_connection_selected = m_connections[0].index;
-    m_connection_selected = 0;
-    //自动选择连接时，查找已发送和已接收字节数之和最多的那个连接，并将其设置为当前查看的连接
-    for (size_t i{}; i < m_connections.size(); i++)
+    //优先选择系统访问互联网时实际使用的连接（默认路由所在的网卡）。
+    //以前只按累计流量最多来选择，但累计值是32位的（每4GB归零），而且累计流量多的可能是以前用过的网卡或虚拟网卡（Hyper-V、WSL、VPN等），容易选错
+    int selected = FindInternetConnection();
+    if (selected < 0)
     {
-        auto table = GetConnectIfTable(i);
-        if (table.dwOperStatus == IF_OPER_STATUS_OPERATIONAL)     //只选择网络状态为正常的连接
+        //没有默认路由（例如还没有连接网络）时，选择已发送和已接收字节数之和最多的正常连接
+        selected = 0;
+        unsigned __int64 max_in_out_bytes{};
+        for (size_t i{}; i < m_connections.size(); i++)
         {
-            in_out_bytes = table.dwInOctets + table.dwOutOctets;
-            if (in_out_bytes > max_in_out_bytes)
+            auto table = GetConnectIfTable(static_cast<int>(i));
+            if (table.dwOperStatus == IF_OPER_STATUS_OPERATIONAL)     //只选择网络状态为正常的连接
             {
-                max_in_out_bytes = in_out_bytes;
-                m_connection_selected = i;
+                unsigned __int64 in_bytes{}, out_bytes{};
+                bool is_64bit{};
+                GetConnectionOctets(static_cast<int>(i), in_bytes, out_bytes, is_64bit);
+                if (in_bytes + out_bytes > max_in_out_bytes)
+                {
+                    max_in_out_bytes = in_bytes + out_bytes;
+                    selected = static_cast<int>(i);
+                }
             }
         }
     }
+    m_connection_selected = selected;
     theApp.m_cfg_data.m_connection_name = GetConnection(m_connection_selected).description_2;
     m_connection_change_flag = true;
 }
@@ -474,15 +482,12 @@ void CTrafficMonitorDlg::IniConnection()
     //选择网络连接
     if (theApp.m_cfg_data.m_auto_select)    //自动选择
     {
-        if (m_restart_cnt != -1)    //当m_restart_cnt不等于-1时，即不是第一次初始化时，需要延时5秒再重新初始化连接
-        {
-            KillTimer(DELAY_TIMER);
-            SetTimer(DELAY_TIMER, 5000, NULL);
-        }
-        else
-        {
-            AutoSelect();
-        }
+        //连接列表已重建，原来的序号可能已经指向另一个网卡，因此必须立即重新选择
+        AutoSelect();
+        //不是第一次初始化时，网卡可能还没有就绪，5秒后再选择一次。
+        //（以前用SetTimer实现，但此函数经常在监控线程中调用，而SetTimer只对本线程创建的窗口有效，所以那次选择从未执行，会一直显示错误网卡的网速）
+        if (m_restart_cnt != -1)
+            m_auto_select_due_tick = GetTickCount64() + 5000;
     }
     else        //查找网络名为上次选择的连接
     {
@@ -524,6 +529,38 @@ NetWorkConection CTrafficMonitorDlg::GetConnection(int connection_index)
         return m_connections[connection_index];
     else
         return NetWorkConection();
+}
+
+int CTrafficMonitorDlg::FindInternetConnection()
+{
+    unsigned long if_index{};
+    if (!NetInterfaceHelper::GetInternetInterfaceIndex(if_index))
+        return -1;
+    for (size_t i{}; i < m_connections.size(); i++)
+    {
+        auto table = GetConnectIfTable(static_cast<int>(i));
+        if (table.dwIndex == if_index && table.dwOperStatus == IF_OPER_STATUS_OPERATIONAL)
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
+void CTrafficMonitorDlg::GetConnectionOctets(int connection_index, unsigned __int64& in_bytes, unsigned __int64& out_bytes, bool& is_64bit)
+{
+    MIB_IFROW table = GetConnectIfTable(connection_index);
+    unsigned __int64 in64{}, out64{};
+    if (table.dwIndex != 0 && NetInterfaceHelper::GetInterfaceOctets(table.dwIndex, in64, out64))
+    {
+        in_bytes = in64;
+        out_bytes = out64;
+        is_64bit = true;
+    }
+    else
+    {
+        in_bytes = table.dwInOctets;
+        out_bytes = table.dwOutOctets;
+        is_64bit = false;
+    }
 }
 
 void CTrafficMonitorDlg::IniConnectionMenu(CMenu* pMenu)
@@ -1286,11 +1323,19 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
 
     getLfTable();
 
+    //执行延时的自动选择（见IniConnection）
+    ULONGLONG auto_select_due = m_auto_select_due_tick.load();
+    if (auto_select_due != 0 && GetTickCount64() >= auto_select_due)
+    {
+        m_auto_select_due_tick = 0;
+        if (theApp.m_cfg_data.m_auto_select)
+            AutoSelect();
+    }
+
+    bool octets_64bit{ true };
     if (!theApp.m_cfg_data.m_select_all)        //获取当前选中连接的网速
     {
-        auto table = GetConnectIfTable(m_connection_selected);
-        m_in_bytes = table.dwInOctets;
-        m_out_bytes = table.dwOutOctets;
+        GetConnectionOctets(m_connection_selected, m_in_bytes, m_out_bytes, octets_64bit);
     }
     else        //获取全部连接的网速
     {
@@ -1298,20 +1343,21 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
         m_out_bytes = 0;
         for (size_t i{}; i < m_connections.size(); i++)
         {
-            auto table = GetConnectIfTable(i);
-            //if (i > 0 && m_pIfTable->table[m_connections[i].index].dwInOctets == m_pIfTable->table[m_connections[i - 1].index].dwInOctets
-            //  && m_pIfTable->table[m_connections[i].index].dwOutOctets == m_pIfTable->table[m_connections[i - 1].index].dwOutOctets)
-            //  continue;       //连接列表中可能会有相同的连接，统计所有连接的网速时，忽略掉已发送和已接收字节数完全相同的连接
-            m_in_bytes += table.dwInOctets;
-            m_out_bytes += table.dwOutOctets;
+            unsigned __int64 in_bytes{}, out_bytes{};
+            bool is_64bit{};
+            GetConnectionOctets(static_cast<int>(i), in_bytes, out_bytes, is_64bit);
+            octets_64bit = octets_64bit && is_64bit;
+            m_in_bytes += in_bytes;
+            m_out_bytes += out_bytes;
         }
     }
 
     unsigned __int64 cur_in_speed{}, cur_out_speed{};       //本次监控时间间隔内的上传和下载速度
 
     //如果发送和接收的字节数为0或上次发送和接收的字节数为0或当前连接已改变时，网速无效
+    //（在64位和32位计数之间切换时，两次的值不可比较，网速也无效）
     if ((m_in_bytes == 0 && m_out_bytes == 0) || (m_last_in_bytes == 0 && m_last_out_bytes == 0) || m_connection_change_flag
-        || m_last_in_bytes > m_in_bytes || m_last_out_bytes > m_out_bytes)
+        || m_last_in_bytes > m_in_bytes || m_last_out_bytes > m_out_bytes || octets_64bit != m_last_octets_64bit)
     {
         cur_in_speed = 0;
         cur_out_speed = 0;
@@ -1343,6 +1389,7 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
 
     m_last_in_bytes = m_in_bytes;
     m_last_out_bytes = m_out_bytes;
+    m_last_octets_64bit = octets_64bit;
 
     //处于自动选择状态时，如果连续30秒没有网速，则可能自动选择的网络不对，此时执行一次自动选择
     if (theApp.m_cfg_data.m_auto_select)
@@ -1458,6 +1505,37 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
             CString info = CCommon::LoadText(IDS_CONNECTION_NOT_MATCH);
             info.Replace(_T("<%cnt%>"), CCommon::IntToString(m_restart_cnt));
             CCommon::WriteLog(info, theApp.m_log_path.c_str());
+        }
+
+        //自动选择时，如果系统访问互联网使用的网卡变了（例如开机后网络才连上、Wi-Fi和有线之间切换、连接或断开VPN），切换到这个网卡
+        if (theApp.m_cfg_data.m_auto_select && !theApp.m_cfg_data.m_select_all)
+        {
+            unsigned long route_if_index{};
+            if (NetInterfaceHelper::GetInternetInterfaceIndex(route_if_index) && route_if_index != GetConnectIfTable(m_connection_selected).dwIndex)
+            {
+                int index = FindInternetConnection();
+                if (index >= 0)
+                {
+                    if (theApp.m_debug_log)
+                    {
+                        CString log_str = _T("Internet connection changed: ");
+                        log_str += GetConnection(m_connection_selected).description_2.c_str();
+                        log_str += _T(" -> ");
+                        log_str += GetConnection(index).description_2.c_str();
+                        CCommon::WriteLog(log_str, (theApp.m_config_dir + L".\\connections.log").c_str());
+                    }
+                    m_connection_selected = index;
+                    theApp.m_cfg_data.m_connection_name = GetConnection(m_connection_selected).description_2;
+                    m_connection_change_flag = true;
+                    m_route_reinit_if_index = 0;
+                }
+                else if (route_if_index != m_route_reinit_if_index)
+                {
+                    //这个网卡不在连接列表中（例如是程序启动后才出现的），重新获取一次连接列表
+                    m_route_reinit_if_index = route_if_index;
+                    IniConnection();
+                }
+            }
         }
     }
 

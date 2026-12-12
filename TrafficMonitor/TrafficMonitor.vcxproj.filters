@@ -651,6 +651,9 @@
     <ClCompile Include="CalendarHelper.cpp">
       <Filter>源文件和头文件\公共的类\CalendarHelper</Filter>
     </ClCompile>
+    <ClCompile Include="NetInterfaceHelper.cpp">
+      <Filter>源文件和头文件\公共的类\AdapterCommon</Filter>
+    </ClCompile>
     <ClCompile Include="AdapterCommon.cpp">
       <Filter>源文件和头文件\公共的类\AdapterCommon</Filter>
     </ClCompile>

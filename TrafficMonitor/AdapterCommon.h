@@ -4,6 +4,7 @@
 //保存一个网络连接信息
 struct NetWorkConection
 {
+	unsigned long if_index{};	//interface index (IP_ADAPTER_INFO::Index, MIB_IFROW::dwIndex), 0 if unknown
 	int index{};			//该连接在MIB_IFTABLE中的索引
 	string description;		//网络描述（获取自GetAdapterInfo）
 	string description_2;	//网络描述（获取自GetIfTable）

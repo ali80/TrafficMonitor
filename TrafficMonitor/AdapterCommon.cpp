@@ -35,6 +35,7 @@ void CAdapterCommon::GetAdapterInfo(vector<NetWorkConection>& adapters)
 		{
 			NetWorkConection connection;
 			connection.description = pIpAdapterInfo->Description;
+			connection.if_index = pIpAdapterInfo->Index;
 			connection.ip_address = CCommon::StrToUnicode(pIpAdapterInfo->IpAddressList.IpAddress.String);
 			connection.subnet_mask = CCommon::StrToUnicode(pIpAdapterInfo->IpAddressList.IpMask.String);
 			connection.default_gateway = CCommon::StrToUnicode(pIpAdapterInfo->GatewayList.IpAddress.String);
@@ -81,8 +82,19 @@ void CAdapterCommon::GetIfTableInfo(vector<NetWorkConection>& adapters, MIB_IFTA
 	{
 		if (adapters[i].description.empty())
 			continue;
-		int index;
-		index = FindConnectionInIfTable(adapters[i].description, pIfTable);
+		int index = -1;
+		//优先按接口索引查找（准确），找不到时再按描述匹配。
+		//IfTable中同一网卡还会有多个名称相近的筛选器条目（例如“-WFP Native MAC Layer LightWeight Filter-0000”），按名称匹配可能对应到错误的条目
+		for (size_t j{}; adapters[i].if_index != 0 && j < pIfTable->dwNumEntries; j++)
+		{
+			if (pIfTable->table[j].dwIndex == adapters[i].if_index)
+			{
+				index = static_cast<int>(j);
+				break;
+			}
+		}
+		if (index == -1)
+			index = FindConnectionInIfTable(adapters[i].description, pIfTable);
 		if (index == -1)		//如果使用精确匹配的方式没有找到，则采用模糊匹配的方式再查找一次
 			index = FindConnectionInIfTableFuzzy(adapters[i].description, pIfTable);
 		//if (index != -1)
@@ -105,6 +117,7 @@ void CAdapterCommon::GetAllIfTableInfo(vector<NetWorkConection>& adapters, MIB_I
 		NetWorkConection connection;
 		connection.description = connection.description_2 = (const char*)pIfTable->table[i].bDescr;
 		connection.index = i;
+		connection.if_index = pIfTable->table[i].dwIndex;
 		connection.in_bytes = pIfTable->table[i].dwInOctets;
 		connection.out_bytes = pIfTable->table[i].dwOutOctets;
 		for (size_t j{}; j < adapters_tmp.size(); j++)

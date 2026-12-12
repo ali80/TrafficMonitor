@@ -119,6 +119,13 @@ protected:
     unsigned int m_taskbar_timer_cnt{0}; //适用于TaskBarDlg的定时器触发次数（自程序启动以来的秒数）
     unsigned int m_monitor_time_cnt{};
     int m_zero_speed_cnt{}; //如果检测不到网速，该变量就会自加
+    std::atomic<ULONGLONG> m_auto_select_due_tick{};   //不为0时，监控线程到这个时间后再执行一次自动选择（可以在任何线程中设置）
+    unsigned long m_route_reinit_if_index{};    //为找到访问互联网的网卡而重新获取连接列表时该网卡的索引，避免反复重新获取
+    bool m_last_octets_64bit{};                 //上次获取的字节数是否为64位计数
+
+    int FindInternetConnection();               //返回系统访问互联网时使用的连接（默认路由所在的网卡）在m_connections中的序号，找不到时返回-1
+    //获取一个连接已接收和已发送的字节数，尽量使用64位计数（MIB_IFROW中的计数是32位的，每4GB归零一次）
+    void GetConnectionOctets(int connection_index, unsigned __int64& in_bytes, unsigned __int64& out_bytes, bool& is_64bit);
     int m_insert_to_taskbar_cnt{};  //用来统计尝试嵌入任务栏的次数
     int m_cannot_insert_to_task_bar_warning{ true };   //指示是否会在无法嵌入任务栏时弹出提示框
 
