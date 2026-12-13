@@ -141,9 +141,20 @@ jobs:
         if ($tag -ne "v$version") { throw "Tag $tag does not match VERSION $version in TrafficMonitor/stdafx.h" }
 
         $repo = "${{ github.repository }}"
-        # Release notes: commit subjects since the previous tag (all tags are fetched with fetch-depth 0)
+        # Release notes: commit subjects since the previous tag (all tags are fetched with fetch-depth 0).
+        # Skips version bumps ("Release 1.2.3") and commits that only touch docs or CI files.
         $prev = git describe --tags --abbrev=0 "$tag^" 2>$null
-        if ($LASTEXITCODE -eq 0 -and $prev) { $notes = (git log --no-merges --format='- %s' "$prev..$tag") -join "`n" } else { $notes = "" }
+        $lines = @()
+        if ($LASTEXITCODE -eq 0 -and $prev) {
+          foreach ($sha in (git log --no-merges --format=%H "$prev..$tag")) {
+            $subject = git log -1 --format=%s $sha
+            if ($subject -match '^Release v?\d') { continue }
+            $files = git diff-tree --no-commit-id --name-only -r $sha
+            $app = $files | Where-Object { $_ -notmatch '(^|/)[^/]+\.md$|^docs/|^\.github/|^\.gitignore$|^LICENSE$' }
+            if ($app) { $lines += "- $subject" }
+          }
+        }
+        $notes = $lines -join "`n"
         $global:LASTEXITCODE = 0
         $notes.Trim() | Out-File -FilePath notes.md -Encoding utf8
 
