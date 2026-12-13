@@ -101,7 +101,7 @@ using std::ofstream;
 #define APP_NAME _T("TrafficMonitor")
 #define TASKBAR_WINDOW_NAME _T("TrafficMonitorTaskbarWindow")
 #define APP_CLASS_NAME _T("TrafficMonitor_r7XZaS4p") //程序主窗口的类名
-#define VERSION L"1.86.3"
+#define VERSION L"1.86.4"
 //检查和下载程序更新使用的GitHub仓库（发行版中需要包含由CI生成的update.xml）
 #define UPDATE_GITHUB_REPO L"ali80/TrafficMonitor"
 #define COPYRITE_YEAR L"2017-2026"
