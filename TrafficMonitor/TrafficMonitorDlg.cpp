@@ -152,10 +152,11 @@ CString CTrafficMonitorDlg::GetMouseTipsInfo()
 {
     CString tip_info;
     CString temp;
-    temp.Format(_T("%s: %s\r\n (%s: %s/%s: %s)"), CCommon::LoadText(IDS_TRAFFIC_USED_TODAY),
-        CCommon::KBytesToString((theApp.m_today_up_traffic + theApp.m_today_down_traffic) / 1024u),
-        CCommon::LoadText(IDS_UPLOAD), CCommon::KBytesToString(theApp.m_today_up_traffic / 1024u),
-        CCommon::LoadText(IDS_DOWNLOAD), CCommon::KBytesToString(theApp.m_today_down_traffic / 1024u)
+    //Short labels, and arrows for download/upload (as in the per-app lines)
+    temp.Format(_T("%s: %s (↓ %s  ↑ %s)"), CCommon::LoadText(IDS_TIP_TODAY).GetString(),
+        CCommon::KBytesToString((theApp.m_today_up_traffic + theApp.m_today_down_traffic) / 1024u).GetString(),
+        CCommon::KBytesToString(theApp.m_today_down_traffic / 1024u).GetString(),
+        CCommon::KBytesToString(theApp.m_today_up_traffic / 1024u).GetString()
     );
     tip_info += temp;
     //本月已使用的流量
@@ -163,68 +164,70 @@ CString CTrafficMonitorDlg::GetMouseTipsInfo()
         CTrafficMonitorDlg* pMainDlg = dynamic_cast<CTrafficMonitorDlg*>(theApp.m_pMainWnd);
         if (pMainDlg != nullptr)
         {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_TRAFFIC_USED_THIS_MONTH).GetString(), CCommon::KBytesToString(pMainDlg->GetThisMonthTraffic() / 1024u).GetString());
+            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_TIP_MONTH).GetString(), CCommon::KBytesToString(pMainDlg->GetThisMonthTraffic() / 1024u).GetString());
             tip_info += temp;
         }
     }
     const CSkinFile::Layout& skin_layout{ theApp.m_cfg_data.m_show_more_info ? m_skin.GetLayoutInfo().layout_l : m_skin.GetLayoutInfo().layout_s }; //当前的皮肤布局
-    if (!skin_layout.GetItem(TDI_UP).show)      //如果主窗口中没有显示上传速度，则在提示信息中显示上传速度
+    //Speeds not shown in the window itself: "↓ 1.2 MB/s  ↑ 35 KB/s"
     {
-        temp.Format(_T("\r\n%s: %s/s"), CCommon::LoadText(IDS_UPLOAD),
-            CCommon::DataSizeToString(theApp.m_out_speed, theApp.m_main_wnd_data));
-        tip_info += temp;
-    }
-    if (!skin_layout.GetItem(TDI_DOWN).show)
-    {
-        temp.Format(_T("\r\n%s: %s/s"), CCommon::LoadText(IDS_DOWNLOAD),
-            CCommon::DataSizeToString(theApp.m_in_speed, theApp.m_main_wnd_data));
-        tip_info += temp;
+        CString speeds;
+        if (!skin_layout.GetItem(TDI_DOWN).show)
+            speeds += _T("↓ ") + CCommon::DataSizeToString(theApp.m_in_speed, theApp.m_main_wnd_data) + _T("/s");
+        if (!skin_layout.GetItem(TDI_UP).show)
+        {
+            if (!speeds.IsEmpty())
+                speeds += _T("  ");
+            speeds += _T("↑ ") + CCommon::DataSizeToString(theApp.m_out_speed, theApp.m_main_wnd_data) + _T("/s");
+        }
+        if (!speeds.IsEmpty())
+            tip_info += _T("\r\n") + speeds;
     }
     if (!skin_layout.GetItem(TDI_CPU).show)
     {
-        temp.Format(_T("\r\n%s: %d %%"), CCommon::LoadText(IDS_CPU_USAGE), theApp.m_cpu_usage);
+        temp.Format(_T("\r\n%s: %d %%"), CCommon::LoadText(IDS_TIP_CPU), theApp.m_cpu_usage);
         tip_info += temp;
     }
     if (!skin_layout.GetItem(TDI_MEMORY).show)
     {
-        temp.Format(_T("\r\n%s: %s/%s (%d %%)"), CCommon::LoadText(IDS_MEMORY_USAGE),
+        temp.Format(_T("\r\n%s: %s/%s (%d %%)"), CCommon::LoadText(IDS_TIP_MEMORY),
             CCommon::KBytesToString(theApp.m_used_memory),
             CCommon::KBytesToString(theApp.m_total_memory), theApp.m_memory_usage);
         tip_info += temp;
     }
     else
     {
-        temp.Format(_T("\r\n%s: %s/%s"), CCommon::LoadText(IDS_MEMORY_USAGE),
+        temp.Format(_T("\r\n%s: %s/%s"), CCommon::LoadText(IDS_TIP_MEMORY),
             CCommon::KBytesToString(theApp.m_used_memory),
             CCommon::KBytesToString(theApp.m_total_memory));
         tip_info += temp;
     }
     if (!skin_layout.GetItem(TDI_CPU_FREQ).show)
         m_tooltip_lines.AddOptional(tip_info, CTooltipLines::CPU_FREQ, theApp.m_cpu_freq >= 0,
-            CCommon::LoadText(IDS_CPU_FREQ), CCommon::FreqToString(theApp.m_cpu_freq, theApp.m_main_wnd_data));
+            CCommon::LoadText(IDS_TIP_CPU), CCommon::FreqToString(theApp.m_cpu_freq, theApp.m_main_wnd_data));
     if (!skin_layout.GetItem(TDI_GPU_USAGE).show)
         m_tooltip_lines.AddOptional(tip_info, CTooltipLines::GPU_USAGE, theApp.m_gpu_usage >= 0,
-            CCommon::LoadText(IDS_GPU_USAGE), CTooltipLines::Percent(theApp.m_gpu_usage));
+            CCommon::LoadText(IDS_TIP_GPU), CTooltipLines::Percent(theApp.m_gpu_usage));
 #ifndef WITHOUT_TEMPERATURE
     if (IsTemperatureNeeded())
     {
         if (theApp.m_general_data.IsHardwareEnable(HI_CPU) && !skin_layout.GetItem(TDI_CPU_TEMP).show)
             m_tooltip_lines.AddOptional(tip_info, CTooltipLines::CPU_TEMP, theApp.m_cpu_temperature > 0,
-                CCommon::LoadText(IDS_CPU_TEMPERATURE), CCommon::TemperatureToString(theApp.m_cpu_temperature, theApp.m_main_wnd_data));
+                CCommon::LoadText(IDS_TIP_CPU), CCommon::TemperatureToString(theApp.m_cpu_temperature, theApp.m_main_wnd_data));
         if (theApp.m_general_data.IsHardwareEnable(HI_GPU) && !skin_layout.GetItem(TDI_GPU_TEMP).show)
             m_tooltip_lines.AddOptional(tip_info, CTooltipLines::GPU_TEMP, theApp.m_gpu_temperature > 0,
-                CCommon::LoadText(IDS_GPU_TEMPERATURE), CCommon::TemperatureToString(theApp.m_gpu_temperature, theApp.m_main_wnd_data));
+                CCommon::LoadText(IDS_TIP_GPU), CCommon::TemperatureToString(theApp.m_gpu_temperature, theApp.m_main_wnd_data));
         if (theApp.m_general_data.IsHardwareEnable(HI_HDD) && !skin_layout.GetItem(TDI_HDD_TEMP).show)
             m_tooltip_lines.AddOptional(tip_info, CTooltipLines::HDD_TEMP, theApp.m_hdd_temperature > 0,
-                CCommon::LoadText(IDS_HDD_TEMPERATURE), CCommon::TemperatureToString(theApp.m_hdd_temperature, theApp.m_main_wnd_data));
+                CCommon::LoadText(IDS_TIP_DISK), CCommon::TemperatureToString(theApp.m_hdd_temperature, theApp.m_main_wnd_data));
         if (theApp.m_general_data.IsHardwareEnable(HI_MBD) && !skin_layout.GetItem(TDI_MAIN_BOARD_TEMP).show)
             m_tooltip_lines.AddOptional(tip_info, CTooltipLines::MAINBOARD_TEMP, theApp.m_main_board_temperature > 0,
-                CCommon::LoadText(IDS_MAINBOARD_TEMPERATURE), CCommon::TemperatureToString(theApp.m_main_board_temperature, theApp.m_main_wnd_data));
+                CCommon::LoadText(IDS_TIP_BOARD), CCommon::TemperatureToString(theApp.m_main_board_temperature, theApp.m_main_wnd_data));
     }
 #endif
     if (!skin_layout.GetItem(TDI_HDD_USAGE).show)
         m_tooltip_lines.AddOptional(tip_info, CTooltipLines::HDD_USAGE, theApp.m_hdd_usage >= 0,
-            CCommon::LoadText(IDS_HDD_USAGE), CTooltipLines::Percent(theApp.m_hdd_usage));
+            CCommon::LoadText(IDS_TIP_DISK), CTooltipLines::Percent(theApp.m_hdd_usage));
 
     //the programs using the network most
     tip_info += CAppNetUsageDlg::GetTooltipText(theApp.m_main_wnd_data);

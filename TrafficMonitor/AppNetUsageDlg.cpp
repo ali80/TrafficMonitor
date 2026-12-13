@@ -50,7 +50,7 @@ CString CAppNetUsageDlg::GetTooltipText(const PublicSettingData& cfg)
     // Always the heading and MAX_TOOLTIP_APPS lines (a dash when fewer programs are using the network),
     // so the tooltip keeps its size
     CString text;
-    text.Format(_T("\r\n%s:"), CCommon::LoadText(IDS_APP_NET_TOP_APPS).GetString());
+    text.Format(_T("\r\n%s:"), CCommon::LoadText(IDS_TIP_APPS).GetString());
     int count{};
     // Sorted by the average speed of the last few seconds, which is also what is shown here,
     // so the lines do not change at every update
