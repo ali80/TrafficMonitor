@@ -30,13 +30,17 @@ protected:
     CListCtrl m_list;
     CImageList m_icons;
     std::map<std::wstring, int> m_icon_index;   // executable path -> image index
-    std::vector<CAppNetMonitor::AppInfo> m_apps;
+    std::vector<CAppNetMonitor::AppInfo> m_apps;    // in the order of the rows
     int m_sort_column{ COL_DOWN };
     bool m_sort_desc{ true };
+    ULONGLONG m_last_sort_tick{};
     CString m_status_text;
 
-    void RefreshData();
-    void SortApps();
+    // Gets the new data. The rows are sorted again only when resort is true or every few seconds (and not while
+    // the mouse is over the list); in between they keep their places and new programs are added at the end.
+    void RefreshData(bool resort = false);
+    void SortApps(std::vector<CAppNetMonitor::AppInfo>& apps) const;
+    bool IsMouseOverList() const;
     void UpdateSortArrow();
     void UpdateStatus();
     int GetIconIndex(const std::wstring& path);

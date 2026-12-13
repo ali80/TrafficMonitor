@@ -111,6 +111,9 @@ struct CAppNetMonitor::Impl
         Bytes today;
         Bytes interval;         // bytes since the previous Update
         Bytes speed;
+        Bytes recent[CAppNetMonitor::AVERAGE_SECONDS];  // the last speeds (ring buffer), for avg_speed
+        int recent_pos{};
+        Bytes avg_speed;
     };
 
     struct PidEntry
@@ -645,6 +648,19 @@ void CAppNetMonitor::Update()
             app.second.speed.down = app.second.interval.down * 1000 / elapsed;
             app.second.speed.up = app.second.interval.up * 1000 / elapsed;
         }
+
+        // Average of the last AVERAGE_SECONDS speeds: programs that send in bursts do not jump up and down the lists
+        Impl::App& a = app.second;
+        a.recent[a.recent_pos] = a.speed;
+        a.recent_pos = (a.recent_pos + 1) % CAppNetMonitor::AVERAGE_SECONDS;
+        Impl::Bytes sum;
+        for (const auto& sample : a.recent)
+        {
+            sum.down += sample.down;
+            sum.up += sample.up;
+        }
+        a.avg_speed.down = sum.down / CAppNetMonitor::AVERAGE_SECONDS;
+        a.avg_speed.up = sum.up / CAppNetMonitor::AVERAGE_SECONDS;
     }
 
     // Forget processes that have exited (after a grace period for late events), and PIDs without a handle
@@ -716,7 +732,8 @@ void CAppNetMonitor::Impl::BuildSnapshotLocked()
     for (const auto& item : apps)
     {
         const App& app = item.second;
-        if (app.today.down == 0 && app.today.up == 0 && app.speed.down == 0 && app.speed.up == 0)
+        if (app.today.down == 0 && app.today.up == 0 && app.speed.down == 0 && app.speed.up == 0
+            && app.avg_speed.down == 0 && app.avg_speed.up == 0)
             continue;
         CAppNetMonitor::AppInfo info;
         info.key = item.first;
@@ -724,15 +741,19 @@ void CAppNetMonitor::Impl::BuildSnapshotLocked()
         info.path = app.path;
         info.down_speed = app.speed.down;
         info.up_speed = app.speed.up;
+        info.avg_down_speed = app.avg_speed.down;
+        info.avg_up_speed = app.avg_speed.up;
         info.today_down = app.today.down;
         info.today_up = app.today.up;
         snapshot.push_back(std::move(info));
     }
     std::sort(snapshot.begin(), snapshot.end(), [](const CAppNetMonitor::AppInfo& a, const CAppNetMonitor::AppInfo& b)
     {
-        if (a.TotalSpeed() != b.TotalSpeed())
-            return a.TotalSpeed() > b.TotalSpeed();
-        return a.TodayTotal() > b.TodayTotal();
+        if (a.AvgTotalSpeed() != b.AvgTotalSpeed())
+            return a.AvgTotalSpeed() > b.AvgTotalSpeed();
+        if (a.TodayTotal() != b.TodayTotal())
+            return a.TodayTotal() > b.TodayTotal();
+        return a.key < b.key;
     });
 }
 

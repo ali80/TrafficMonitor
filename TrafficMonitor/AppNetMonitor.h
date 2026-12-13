@@ -31,11 +31,14 @@ public:
         std::wstring key;               // grouping key (executable path, plus service names for svchost)
         std::wstring name;              // display name (executable file name, or "svchost.exe (service)")
         std::wstring path;              // full path of the executable (empty when it could not be found)
-        unsigned __int64 down_speed{};  // bytes per second
+        unsigned __int64 down_speed{};  // bytes per second, over the last second
         unsigned __int64 up_speed{};
+        unsigned __int64 avg_down_speed{};  // bytes per second, averaged over the last AVERAGE_SECONDS seconds
+        unsigned __int64 avg_up_speed{};    // (steadier: used to rank programs and to show their speed)
         unsigned __int64 today_down{};  // bytes since midnight (local time)
         unsigned __int64 today_up{};
         unsigned __int64 TotalSpeed() const { return down_speed + up_speed; }
+        unsigned __int64 AvgTotalSpeed() const { return avg_down_speed + avg_up_speed; }
         unsigned __int64 TodayTotal() const { return today_down + today_up; }
     };
 
@@ -53,7 +56,9 @@ public:
     State GetState() const;
     unsigned long GetLastErrorCode() const;
 
-    // All programs seen today, sorted by current speed (download + upload), then by today's total.
+    static const int AVERAGE_SECONDS = 5;
+
+    // All programs seen today, sorted by average speed (download + upload), then by today's total.
     std::vector<AppInfo> GetApps() const;
 
 private:

@@ -11,6 +11,7 @@ namespace
     const UINT_PTR REFRESH_TIMER_ID = 1;
     const int MAX_TOOLTIP_APPS = 3;
     const int MAX_TOOLTIP_NAME_LENGTH = 40;
+    const ULONGLONG RESORT_INTERVAL_MS = 5000;  // the rows are sorted again at most this often
 }
 
 IMPLEMENT_DYNAMIC(CAppNetUsageDlg, CBaseDialog)
@@ -48,9 +49,11 @@ CString CAppNetUsageDlg::GetTooltipText(const PublicSettingData& cfg)
 
     CString text;
     int count{};
-    for (const auto& app : CAppNetMonitor::Instance().GetApps())   // sorted by current speed
+    // Sorted by the average speed of the last few seconds, which is also what is shown here,
+    // so the lines do not change at every update
+    for (const auto& app : CAppNetMonitor::Instance().GetApps())
     {
-        if (app.TotalSpeed() == 0 || count >= MAX_TOOLTIP_APPS)
+        if (app.AvgTotalSpeed() == 0 || count >= MAX_TOOLTIP_APPS)
             break;
         if (count == 0)
             text.Format(_T("\r\n%s:"), CCommon::LoadText(IDS_APP_NET_TOP_APPS).GetString());
@@ -59,8 +62,8 @@ CString CAppNetUsageDlg::GetTooltipText(const PublicSettingData& cfg)
             name = name.Left(MAX_TOOLTIP_NAME_LENGTH - 1) + L"…";
         CString line;
         line.Format(_T("\r\n    %s: ↓ %s/s  ↑ %s/s"), name.GetString(),
-            CCommon::DataSizeToString(app.down_speed, cfg).GetString(),
-            CCommon::DataSizeToString(app.up_speed, cfg).GetString());
+            CCommon::DataSizeToString(app.avg_down_speed, cfg).GetString(),
+            CCommon::DataSizeToString(app.avg_up_speed, cfg).GetString());
         text += line;
         count++;
     }
@@ -110,7 +113,7 @@ BOOL CAppNetUsageDlg::OnInitDialog()
     m_list.SetImageList(&m_icons, LVSIL_SMALL);
 
     UpdateSortArrow();
-    RefreshData();
+    RefreshData(true);
     SetTimer(REFRESH_TIMER_ID, 1000, nullptr);
 
     return TRUE;  // return TRUE unless you set the focus to a control
@@ -150,11 +153,11 @@ int CAppNetUsageDlg::GetIconIndex(const std::wstring& path)
     return index;
 }
 
-void CAppNetUsageDlg::SortApps()
+void CAppNetUsageDlg::SortApps(std::vector<CAppNetMonitor::AppInfo>& apps) const
 {
     const int column = m_sort_column;
     const bool desc = m_sort_desc;
-    std::stable_sort(m_apps.begin(), m_apps.end(), [&](const CAppNetMonitor::AppInfo& a, const CAppNetMonitor::AppInfo& b)
+    std::stable_sort(apps.begin(), apps.end(), [&](const CAppNetMonitor::AppInfo& a, const CAppNetMonitor::AppInfo& b)
     {
         int result{};
         switch (column)
@@ -163,10 +166,10 @@ void CAppNetUsageDlg::SortApps()
             result = GetAppDisplayName(a).CompareNoCase(GetAppDisplayName(b));
             break;
         case COL_DOWN:
-            result = (a.down_speed < b.down_speed) ? -1 : (a.down_speed > b.down_speed ? 1 : 0);
+            result = (a.avg_down_speed < b.avg_down_speed) ? -1 : (a.avg_down_speed > b.avg_down_speed ? 1 : 0);
             break;
         case COL_UP:
-            result = (a.up_speed < b.up_speed) ? -1 : (a.up_speed > b.up_speed ? 1 : 0);
+            result = (a.avg_up_speed < b.avg_up_speed) ? -1 : (a.avg_up_speed > b.avg_up_speed ? 1 : 0);
             break;
         case COL_TODAY:
             result = (a.TodayTotal() < b.TodayTotal()) ? -1 : (a.TodayTotal() > b.TodayTotal() ? 1 : 0);
@@ -180,7 +183,7 @@ void CAppNetUsageDlg::SortApps()
             // Ties (for example all the idle programs when sorting by speed): most used today first
             if (a.TodayTotal() != b.TodayTotal())
                 return a.TodayTotal() > b.TodayTotal();
-            return false;
+            return a.key < b.key;
         }
         return desc ? (result > 0) : (result < 0);
     });
@@ -243,10 +246,11 @@ CString CAppNetUsageDlg::GetCellText(const CAppNetMonitor::AppInfo& app, int col
     {
     case COL_NAME:
         return GetAppDisplayName(app);
+    // Speeds: the average of the last few seconds, steadier to read than the speed of the last second
     case COL_DOWN:
-        return app.down_speed == 0 ? CString() : CCommon::DataSizeToString(app.down_speed) + _T("/s");
+        return app.avg_down_speed == 0 ? CString() : CCommon::DataSizeToString(app.avg_down_speed) + _T("/s");
     case COL_UP:
-        return app.up_speed == 0 ? CString() : CCommon::DataSizeToString(app.up_speed) + _T("/s");
+        return app.avg_up_speed == 0 ? CString() : CCommon::DataSizeToString(app.avg_up_speed) + _T("/s");
     case COL_TODAY:
         return CCommon::DataSizeToString(app.TodayTotal());
     case COL_PATH:
@@ -255,7 +259,17 @@ CString CAppNetUsageDlg::GetCellText(const CAppNetMonitor::AppInfo& app, int col
     return CString();
 }
 
-void CAppNetUsageDlg::RefreshData()
+bool CAppNetUsageDlg::IsMouseOverList() const
+{
+    // While the user points at a row (to read it, select it or double click it), the rows do not move
+    CPoint point;
+    if (!GetCursorPos(&point))
+        return false;
+    HWND hwnd = ::WindowFromPoint(point);
+    return hwnd != nullptr && (hwnd == m_list.GetSafeHwnd() || ::IsChild(m_list.GetSafeHwnd(), hwnd));
+}
+
+void CAppNetUsageDlg::RefreshData(bool resort)
 {
     // Keep the selected program selected while the rows move
     std::wstring selected_key;
@@ -263,8 +277,41 @@ void CAppNetUsageDlg::RefreshData()
     if (selected >= 0 && selected < static_cast<int>(m_apps.size()))
         selected_key = m_apps[selected].key;
 
-    m_apps = CAppNetMonitor::Instance().GetApps();
-    SortApps();
+    std::vector<CAppNetMonitor::AppInfo> apps = CAppNetMonitor::Instance().GetApps();
+    ULONGLONG now = GetTickCount64();
+    if (resort || m_apps.empty() || (now - m_last_sort_tick >= RESORT_INTERVAL_MS && !IsMouseOverList()))
+    {
+        SortApps(apps);
+        m_apps = std::move(apps);
+        m_last_sort_tick = now;
+    }
+    else
+    {
+        // Keep the rows where they are and only update their values; programs not seen before go at the end
+        std::map<std::wstring, size_t> new_index;
+        for (size_t i = 0; i < apps.size(); i++)
+            new_index[apps[i].key] = i;
+        std::vector<bool> placed(apps.size());
+        std::vector<CAppNetMonitor::AppInfo> rows;
+        rows.reserve(apps.size());
+        for (const auto& old_app : m_apps)
+        {
+            auto found = new_index.find(old_app.key);
+            if (found == new_index.end())
+                continue;       // gone (a new day started)
+            rows.push_back(apps[found->second]);
+            placed[found->second] = true;
+        }
+        std::vector<CAppNetMonitor::AppInfo> added;
+        for (size_t i = 0; i < apps.size(); i++)
+        {
+            if (!placed[i])
+                added.push_back(apps[i]);
+        }
+        SortApps(added);
+        rows.insert(rows.end(), added.begin(), added.end());
+        m_apps = std::move(rows);
+    }
     m_list.SetItemCountEx(static_cast<int>(m_apps.size()), LVSICF_NOSCROLL | LVSICF_NOINVALIDATEALL);
 
     if (!selected_key.empty())
@@ -324,7 +371,7 @@ void CAppNetUsageDlg::OnLvnColumnclickList(NMHDR* pNMHDR, LRESULT* pResult)
             m_sort_desc = (column == COL_DOWN || column == COL_UP || column == COL_TODAY);
         }
         UpdateSortArrow();
-        RefreshData();
+        RefreshData(true);
     }
     *pResult = 0;
 }
@@ -349,7 +396,7 @@ void CAppNetUsageDlg::OnBnClickedEnableCheck()
     theApp.SaveConfig();
     CWaitCursor wait_cursor;
     ApplyMonitorSetting();
-    RefreshData();
+    RefreshData(true);
 }
 
 void CAppNetUsageDlg::OnBnClickedTooltipCheck()
