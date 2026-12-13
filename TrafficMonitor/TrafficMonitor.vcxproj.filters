@@ -448,6 +448,12 @@
     <ClInclude Include="PluginManager.h">
       <Filter>源文件和头文件\公共的类\PluginManager</Filter>
     </ClInclude>
+    <ClInclude Include="AppNetUsageDlg.h">
+      <Filter>源文件和头文件\对话框类</Filter>
+    </ClInclude>
+    <ClInclude Include="AppNetMonitor.h">
+      <Filter>源文件和头文件\公共的类\AdapterCommon</Filter>
+    </ClInclude>
     <ClInclude Include="PluginManagerDlg.h">
       <Filter>源文件和头文件\对话框类\PluginManagerDlg</Filter>
     </ClInclude>
@@ -746,6 +752,12 @@
     </ClCompile>
     <ClCompile Include="PluginManager.cpp">
       <Filter>源文件和头文件\公共的类\PluginManager</Filter>
+    </ClCompile>
+    <ClCompile Include="AppNetUsageDlg.cpp">
+      <Filter>源文件和头文件\对话框类</Filter>
+    </ClCompile>
+    <ClCompile Include="AppNetMonitor.cpp">
+      <Filter>源文件和头文件\公共的类\AdapterCommon</Filter>
     </ClCompile>
     <ClCompile Include="PluginManagerDlg.cpp">
       <Filter>源文件和头文件\对话框类\PluginManagerDlg</Filter>

@@ -6,6 +6,8 @@
 #include "TrafficMonitor.h"
 #include "TrafficMonitorDlg.h"
 #include "NetInterfaceHelper.h"
+#include "AppNetMonitor.h"
+#include "AppNetUsageDlg.h"
 #include "afxdialogex.h"
 #include <afxtaskdialog.h>
 #include "Test.h"
@@ -87,6 +89,7 @@ BEGIN_MESSAGE_MAP(CTrafficMonitorDlg, CDialog)
     ON_WM_RBUTTONUP()
     ON_WM_LBUTTONDOWN()
     ON_COMMAND(ID_NETWORK_INFO, &CTrafficMonitorDlg::OnNetworkInfo)
+    ON_COMMAND(ID_APP_NET_USAGE, &CTrafficMonitorDlg::OnAppNetUsage)
     ON_COMMAND(ID_ALWAYS_ON_TOP, &CTrafficMonitorDlg::OnAlwaysOnTop)
     ON_WM_INITMENUPOPUP()
     ON_COMMAND(ID_TRANSPARENCY_100, &CTrafficMonitorDlg::OnTransparency100)
@@ -236,6 +239,9 @@ CString CTrafficMonitorDlg::GetMouseTipsInfo()
         temp.Format(_T("\r\n%s: %d %%"), CCommon::LoadText(IDS_HDD_USAGE), theApp.m_hdd_usage);
         tip_info += temp;
 }
+
+    //the programs using the network most
+    tip_info += CAppNetUsageDlg::GetTooltipText(theApp.m_main_wnd_data);
 
     //添加插件项目的鼠标提示
     tip_info += theApp.GetPlauginTooltipInfo().c_str();
@@ -1245,6 +1251,9 @@ BOOL CTrafficMonitorDlg::OnInitDialog()
     //载入流量历史记录
     LoadHistoryTraffic();
 
+    //per-app network usage (starts its ETW session on its own thread, so it does not delay the start)
+    CAppNetUsageDlg::ApplyMonitorSetting();
+
     //设置1000毫秒触发的定时器
     SetTimer(MAIN_TIMER, 1000, NULL);
 
@@ -1703,6 +1712,9 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     }
     }
 #endif
+
+    //per-app network usage: speeds and today's totals
+    CAppNetMonitor::Instance().Update();
 
     //通知插件获取数据，以及向插件传递监控数据
     for (const auto& plugin_info : theApp.m_plugins.GetPlugins())
@@ -2276,14 +2288,15 @@ void CTrafficMonitorDlg::OnRButtonUp(UINT nFlags, CPoint point)
     if (plugin != nullptr)
     {
         //将右键菜单中插件菜单的显示文本改为插件名
-        pContextMenu->ModifyMenu(17, MF_BYPOSITION, 17, plugin->GetInfo(ITMPlugin::TMI_NAME));
+        const int PLUGIN_ITEM_INDEX = pContextMenu->GetMenuItemCount() - 1;    //the plugin item is the last item of the menu
+        pContextMenu->ModifyMenu(PLUGIN_ITEM_INDEX, MF_BYPOSITION, PLUGIN_ITEM_INDEX, plugin->GetInfo(ITMPlugin::TMI_NAME));
         //获取插件图标
         HICON plugin_icon{};
         if (plugin->GetAPIVersion() >= 5)
             plugin_icon = (HICON)plugin->GetPluginIcon();
         //设置插件图标
         if (plugin_icon != nullptr)
-            CMenuIcon::AddIconToMenuItem(pContextMenu->GetSafeHmenu(), 17, TRUE, plugin_icon);
+            CMenuIcon::AddIconToMenuItem(pContextMenu->GetSafeHmenu(), PLUGIN_ITEM_INDEX, TRUE, plugin_icon);
     }
     //更新插件子菜单
     theApp.UpdatePluginMenu(&theApp.m_main_menu_plugin_sub_menu, plugin, 2);
@@ -2330,6 +2343,15 @@ void CTrafficMonitorDlg::OnNetworkInfo()
     aDlg.m_start_time = m_start_time;
     aDlg.DoModal();
     //SetAlwaysOnTop(); //由于在“连接详情”对话框内设置了取消窗口置顶，所有在对话框关闭后，重新设置窗口置顶
+    if (m_tBarDlg != nullptr)
+        m_tBarDlg->m_tool_tips.SetWindowPos(&wndTopMost, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);  //重新设置任务栏窗口的提示信息置顶
+}
+
+
+void CTrafficMonitorDlg::OnAppNetUsage()
+{
+    CAppNetUsageDlg dlg;
+    dlg.DoModal();
     if (m_tBarDlg != nullptr)
         m_tBarDlg->m_tool_tips.SetWindowPos(&wndTopMost, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);  //重新设置任务栏窗口的提示信息置顶
 }
@@ -2692,6 +2714,9 @@ void CTrafficMonitorDlg::OnDestroy()
 
     // 停止监控线程
     ExitMonitorThread();
+
+    // Stop the per-app network usage ETW session (after the monitor thread, which calls its Update)
+    CAppNetMonitor::Instance().Stop();
 }
 
 
@@ -3028,6 +3053,7 @@ BOOL CTrafficMonitorDlg::OnQueryEndSession()
     theApp.SaveGlobalConfig();
     SaveHistoryTrafficFull();  // 系统关机时使用完整保存，确保所有数据都保存
     BackupHistoryTrafficFile();
+    CAppNetMonitor::Instance().SaveToday();
 
     if (theApp.m_debug_log)
     {

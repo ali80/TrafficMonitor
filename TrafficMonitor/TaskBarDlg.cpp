@@ -12,6 +12,7 @@
 #include "DrawCommonFactory.h"
 #include "WindowsWebExperienceDetector.h"
 #include "TaskbarHelper.h"
+#include "AppNetUsageDlg.h"
 
 #ifdef DEBUG
 // DX调试信息捕获
@@ -731,6 +732,9 @@ CString CTaskBarDlg::GetMouseTipsInfo()
     }
 
     //添加插件项目的鼠标提示
+    //the programs using the network most
+    tip_info += CAppNetUsageDlg::GetTooltipText(theApp.m_taskbar_data);
+
     tip_info += theApp.GetPlauginTooltipInfo().c_str();
 
     return tip_info;

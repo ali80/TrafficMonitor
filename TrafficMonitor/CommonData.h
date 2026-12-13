@@ -199,6 +199,9 @@ struct MainConfigData
     bool m_select_all{ false };     //统计所有连接的网速
     string m_connection_name;      //当前选择网络的名称
 
+    bool m_app_net_enable{ true };              // monitor the network usage of each program (needs administrator rights)
+    bool m_app_net_show_in_tooltip{ true };     // show the programs using the network most in the mouse tooltips
+
     wstring m_skin_name;            //选择的皮肤的名称
 
     bool skin_auto_adapt{ false };  //根据深色/浅色模式自动切换皮肤

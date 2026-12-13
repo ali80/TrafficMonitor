@@ -865,6 +865,8 @@
     <ClInclude Include="TrafficMonitorDlg.h" />
     <ClInclude Include="AppUpdater.h" />
     <ClInclude Include="NetInterfaceHelper.h" />
+    <ClInclude Include="AppNetMonitor.h" />
+    <ClInclude Include="AppNetUsageDlg.h" />
     <ClInclude Include="UpdateHelper.h" />
     <ClInclude Include="WIC.h" />
     <ClInclude Include="Win11TaskbarDlg.h" />
@@ -991,6 +993,10 @@
     <ClCompile Include="NetInterfaceHelper.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="AppNetMonitor.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="AppNetUsageDlg.cpp" />
     <ClCompile Include="UpdateHelper.cpp" />
     <ClCompile Include="WIC.cpp" />
     <ClCompile Include="Win11TaskbarDlg.cpp" />

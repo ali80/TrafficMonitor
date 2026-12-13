@@ -238,6 +238,7 @@ public:
     afx_msg void OnRButtonUp(UINT nFlags, CPoint point);
     afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
     afx_msg void OnNetworkInfo();
+    afx_msg void OnAppNetUsage();
     afx_msg void OnAlwaysOnTop();
     afx_msg void OnTransparency100();
     afx_msg void OnTransparency80();

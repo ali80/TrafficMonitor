@@ -79,6 +79,7 @@
 #define IDR_LANGUAGE                    346
 #define IDR_LANGUAGE_DEFAULT            347
 #define IDR_DISPLAY_ITEM_CONTEXT_MENU   348
+#define IDD_APP_NET_USAGE_DIALOG        349
 #define IDS_PLUGIN_DETAILS              388
 #define IDC_STATIC_INFO                 1001
 #define IDC_STATIC1                     1002
@@ -348,6 +349,10 @@
 #define IDC_MBD_TEMP_TIP_EDIT           1219
 #define IDC_AUTO_RUN_METHOD_REGESTRY_RADIO 1220
 #define IDC_AUTO_RUN_METHOD_TASK_SCHEDULE_RADIO 1221
+#define IDC_APP_NET_LIST                1222
+#define IDC_APP_NET_ENABLE_CHECK        1223
+#define IDC_APP_NET_TOOLTIP_CHECK       1224
+#define IDC_APP_NET_STATUS_STATIC       1225
 #define ID_32771                        32771
 #define ID_NETWORK_INFO                 32772
 #define ID_32773                        32773
@@ -433,6 +438,7 @@
 #define ID_FIRST_DAY_OF_WEEK_MONDAY     32871
 #define ID_CALENDAR_JUMP_TO_TODAY       32872
 #define ID_EXPORT_HISTORY_CSV           33666
+#define ID_APP_NET_USAGE                33667
 #define ID_FREQUENTY_ASKED_QUESTIONS    32873
 #define ID_CMD_TEST                     32874
 #define ID_SHOW_UP_SPEED                32875
@@ -469,9 +475,9 @@
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        349
-#define _APS_NEXT_COMMAND_VALUE         33667
-#define _APS_NEXT_CONTROL_VALUE         1221
+#define _APS_NEXT_RESOURCE_VALUE        350
+#define _APS_NEXT_COMMAND_VALUE         33668
+#define _APS_NEXT_CONTROL_VALUE         1226
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif
