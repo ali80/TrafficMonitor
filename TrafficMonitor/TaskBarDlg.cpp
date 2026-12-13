@@ -687,49 +687,35 @@ CString CTaskBarDlg::GetMouseTipsInfo()
             CCommon::KBytesToString(theApp.m_total_memory));
         tip_info += temp;
     }
-    if (!IsItemShow(TDI_CPU_FREQ) && theApp.m_cpu_freq > 0)
-    {
-        temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_CPU_FREQ), CCommon::FreqToString(theApp.m_cpu_freq, theApp.m_taskbar_data));
-        tip_info += temp;
-    }
+    if (!IsItemShow(TDI_CPU_FREQ))
+        m_tooltip_lines.AddOptional(tip_info, CTooltipLines::CPU_FREQ, theApp.m_cpu_freq > 0,
+            CCommon::LoadText(IDS_CPU_FREQ), CCommon::FreqToString(theApp.m_cpu_freq, theApp.m_taskbar_data));
 
-    if (!IsItemShow(TDI_GPU_USAGE) && theApp.m_gpu_usage >= 0)
-    {
-        temp.Format(_T("\r\n%s: %d %%"), CCommon::LoadText(IDS_GPU_USAGE), theApp.m_gpu_usage);
-        tip_info += temp;
-    }
+    if (!IsItemShow(TDI_GPU_USAGE))
+        m_tooltip_lines.AddOptional(tip_info, CTooltipLines::GPU_USAGE, theApp.m_gpu_usage >= 0,
+            CCommon::LoadText(IDS_GPU_USAGE), CTooltipLines::Percent(theApp.m_gpu_usage));
 
 #ifndef WITHOUT_TEMPERATURE
     CTrafficMonitorDlg* pMainWnd = dynamic_cast<CTrafficMonitorDlg*>(theApp.m_pMainWnd);
     if (pMainWnd->IsTemperatureNeeded())
     {
-        if (!IsItemShow(TDI_CPU_TEMP) && theApp.m_cpu_temperature > 0)
-        {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_CPU_TEMPERATURE), CCommon::TemperatureToString(theApp.m_cpu_temperature, theApp.m_taskbar_data));
-            tip_info += temp;
-        }
-        if (!IsItemShow(TDI_GPU_TEMP) && theApp.m_gpu_temperature > 0)
-        {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_GPU_TEMPERATURE), CCommon::TemperatureToString(theApp.m_gpu_temperature, theApp.m_taskbar_data));
-            tip_info += temp;
-        }
-        if (!IsItemShow(TDI_HDD_TEMP) && theApp.m_hdd_temperature > 0)
-        {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_HDD_TEMPERATURE), CCommon::TemperatureToString(theApp.m_hdd_temperature, theApp.m_taskbar_data));
-            tip_info += temp;
-        }
-        if (!IsItemShow(TDI_MAIN_BOARD_TEMP) && theApp.m_main_board_temperature > 0)
-        {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_MAINBOARD_TEMPERATURE), CCommon::TemperatureToString(theApp.m_main_board_temperature, theApp.m_taskbar_data));
-            tip_info += temp;
-        }
+        if (!IsItemShow(TDI_CPU_TEMP))
+            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::CPU_TEMP, theApp.m_cpu_temperature > 0,
+                CCommon::LoadText(IDS_CPU_TEMPERATURE), CCommon::TemperatureToString(theApp.m_cpu_temperature, theApp.m_taskbar_data));
+        if (!IsItemShow(TDI_GPU_TEMP))
+            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::GPU_TEMP, theApp.m_gpu_temperature > 0,
+                CCommon::LoadText(IDS_GPU_TEMPERATURE), CCommon::TemperatureToString(theApp.m_gpu_temperature, theApp.m_taskbar_data));
+        if (!IsItemShow(TDI_HDD_TEMP))
+            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::HDD_TEMP, theApp.m_hdd_temperature > 0,
+                CCommon::LoadText(IDS_HDD_TEMPERATURE), CCommon::TemperatureToString(theApp.m_hdd_temperature, theApp.m_taskbar_data));
+        if (!IsItemShow(TDI_MAIN_BOARD_TEMP))
+            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::MAINBOARD_TEMP, theApp.m_main_board_temperature > 0,
+                CCommon::LoadText(IDS_MAINBOARD_TEMPERATURE), CCommon::TemperatureToString(theApp.m_main_board_temperature, theApp.m_taskbar_data));
     }
 #endif
-    if (!IsItemShow(TDI_HDD_USAGE) && theApp.m_hdd_usage >= 0)
-    {
-        temp.Format(_T("\r\n%s: %d %%"), CCommon::LoadText(IDS_HDD_USAGE), theApp.m_hdd_usage);
-        tip_info += temp;
-    }
+    if (!IsItemShow(TDI_HDD_USAGE))
+        m_tooltip_lines.AddOptional(tip_info, CTooltipLines::HDD_USAGE, theApp.m_hdd_usage >= 0,
+            CCommon::LoadText(IDS_HDD_USAGE), CTooltipLines::Percent(theApp.m_hdd_usage));
 
     //添加插件项目的鼠标提示
     //the programs using the network most

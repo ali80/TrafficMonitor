@@ -10,6 +10,7 @@
 #include "StaticEx.h"
 #include "Common.h"
 #include "TaskBarDlg.h"
+#include "SteadyToolTipCtrl.h"
 #include "SkinDlg.h"
 #include "HistoryTrafficDlg.h"
 #include "OptionsDlg.h"
@@ -142,7 +143,8 @@ public:
     unsigned __int64 GetThisMonthTraffic();
 protected:
 
-    CToolTipCtrl m_tool_tips;
+    CSteadyToolTipCtrl m_tool_tips;
+    CTooltipLines m_tooltip_lines;     //lines of the mouse tooltip that stay once shown
 
     bool m_connection_change_flag{ false };     //如果执行过IniConnection()函数，该flag会置为true
     bool m_is_foreground_fullscreen{ false };   //指示前台窗口是否正在全局显示

@@ -867,6 +867,7 @@
     <ClInclude Include="NetInterfaceHelper.h" />
     <ClInclude Include="AppNetMonitor.h" />
     <ClInclude Include="AppNetUsageDlg.h" />
+    <ClInclude Include="SteadyToolTipCtrl.h" />
     <ClInclude Include="UpdateHelper.h" />
     <ClInclude Include="WIC.h" />
     <ClInclude Include="Win11TaskbarDlg.h" />
@@ -997,6 +998,7 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="AppNetUsageDlg.cpp" />
+    <ClCompile Include="SteadyToolTipCtrl.cpp" />
     <ClCompile Include="UpdateHelper.cpp" />
     <ClCompile Include="WIC.cpp" />
     <ClCompile Include="Win11TaskbarDlg.cpp" />

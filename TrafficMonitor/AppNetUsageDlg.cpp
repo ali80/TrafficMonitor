@@ -47,7 +47,10 @@ CString CAppNetUsageDlg::GetTooltipText(const PublicSettingData& cfg)
     if (CAppNetMonitor::Instance().GetState() != CAppNetMonitor::State::Running)
         return CString();
 
+    // Always the heading and MAX_TOOLTIP_APPS lines (a dash when fewer programs are using the network),
+    // so the tooltip keeps its size
     CString text;
+    text.Format(_T("\r\n%s:"), CCommon::LoadText(IDS_APP_NET_TOP_APPS).GetString());
     int count{};
     // Sorted by the average speed of the last few seconds, which is also what is shown here,
     // so the lines do not change at every update
@@ -55,8 +58,6 @@ CString CAppNetUsageDlg::GetTooltipText(const PublicSettingData& cfg)
     {
         if (app.AvgTotalSpeed() == 0 || count >= MAX_TOOLTIP_APPS)
             break;
-        if (count == 0)
-            text.Format(_T("\r\n%s:"), CCommon::LoadText(IDS_APP_NET_TOP_APPS).GetString());
         CString name = GetAppDisplayName(app);
         if (name.GetLength() > MAX_TOOLTIP_NAME_LENGTH)
             name = name.Left(MAX_TOOLTIP_NAME_LENGTH - 1) + L"…";
@@ -67,6 +68,8 @@ CString CAppNetUsageDlg::GetTooltipText(const PublicSettingData& cfg)
         text += line;
         count++;
     }
+    for (; count < MAX_TOOLTIP_APPS; count++)
+        text += _T("\r\n    —");
     return text;
 }
 

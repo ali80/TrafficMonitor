@@ -451,6 +451,9 @@
     <ClInclude Include="AppNetUsageDlg.h">
       <Filter>源文件和头文件\对话框类</Filter>
     </ClInclude>
+    <ClInclude Include="SteadyToolTipCtrl.h">
+      <Filter>源文件和头文件\对话框类</Filter>
+    </ClInclude>
     <ClInclude Include="AppNetMonitor.h">
       <Filter>源文件和头文件\公共的类\AdapterCommon</Filter>
     </ClInclude>
@@ -754,6 +757,9 @@
       <Filter>源文件和头文件\公共的类\PluginManager</Filter>
     </ClCompile>
     <ClCompile Include="AppNetUsageDlg.cpp">
+      <Filter>源文件和头文件\对话框类</Filter>
+    </ClCompile>
+    <ClCompile Include="SteadyToolTipCtrl.cpp">
       <Filter>源文件和头文件\对话框类</Filter>
     </ClCompile>
     <ClCompile Include="AppNetMonitor.cpp">

@@ -8,6 +8,7 @@
 #include "CommonData.h"
 #include "TaskbarItemOrderHelper.h"
 #include "SupportedRenderEnums.h"
+#include "SteadyToolTipCtrl.h"
 #include <list>
 
 // CTaskBarDlg 对话框
@@ -24,7 +25,8 @@ public:
     CTaskBarDlg(CWnd* pParent = NULL);   // 标准构造函数
     virtual ~CTaskBarDlg();
 
-    CToolTipCtrl m_tool_tips;
+    CSteadyToolTipCtrl m_tool_tips;
+    CTooltipLines m_tooltip_lines;     //lines of the mouse tooltip that stay once shown
 
     void ShowInfo(CDC* pDC); 	//将信息绘制到控件上
     void TryDrawStatusBar(IDrawCommon& drawer, const CRect& rect_bar, int usage_percent); //绘制CPU/内存状态条
