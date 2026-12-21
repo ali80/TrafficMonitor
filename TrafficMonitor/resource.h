@@ -358,6 +358,10 @@
 #define IDC_APP_NET_PERIOD_COMBO        1228
 #define IDC_APP_NET_HIDE_IDLE_CHECK     1229
 #define IDC_APP_NET_TOTAL_STATIC        1230
+#define IDC_MONTH_LIMIT_CHECK           1231
+#define IDC_MONTH_LIMIT_EDIT            1232
+#define IDC_MONTH_LIMIT_STATIC          1233
+#define IDC_SETUP_TEMPERATURE_BUTTON    1234
 #define ID_32771                        32771
 #define ID_NETWORK_INFO                 32772
 #define ID_32773                        32773
@@ -482,7 +486,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        350
 #define _APS_NEXT_COMMAND_VALUE         33668
-#define _APS_NEXT_CONTROL_VALUE         1231
+#define _APS_NEXT_CONTROL_VALUE         1235
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

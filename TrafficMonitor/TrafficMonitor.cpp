@@ -157,6 +157,9 @@ void CTrafficMonitorApp::LoadConfig()
     m_general_data.traffic_tip_enable = ini.GetBool(L"notify_tip", L"traffic_tip_enable", false);
     m_general_data.traffic_tip_value = ini.GetInt(L"notify_tip", L"traffic_tip_value", 200);
     m_general_data.traffic_tip_unit = ini.GetInt(L"notify_tip", L"traffic_tip_unit", 0);
+    m_general_data.month_limit_enable = ini.GetBool(L"notify_tip", L"month_limit_enable", false);
+    m_general_data.month_limit_gb = ini.GetInt(L"notify_tip", L"month_limit_gb", 100);
+    m_general_data.month_limit_notified = ini.GetInt(L"notify_tip", L"month_limit_notified", 0);
     m_general_data.memory_usage_tip.enable = ini.GetBool(L"notify_tip", L"memory_usage_tip_enable", false);
     m_general_data.memory_usage_tip.tip_value = ini.GetInt(L"notify_tip", L"memory_tip_value", 80);
     m_general_data.cpu_temp_tip.enable = ini.GetBool(L"notify_tip", L"cpu_temperature_tip_enable", false);
@@ -372,6 +375,9 @@ void CTrafficMonitorApp::SaveConfig()
     ini.WriteBool(L"notify_tip", L"traffic_tip_enable", m_general_data.traffic_tip_enable);
     ini.WriteInt(L"notify_tip", L"traffic_tip_value", m_general_data.traffic_tip_value);
     ini.WriteInt(L"notify_tip", L"traffic_tip_unit", m_general_data.traffic_tip_unit);
+    ini.WriteBool(L"notify_tip", L"month_limit_enable", m_general_data.month_limit_enable);
+    ini.WriteInt(L"notify_tip", L"month_limit_gb", m_general_data.month_limit_gb);
+    ini.WriteInt(L"notify_tip", L"month_limit_notified", m_general_data.month_limit_notified);
     ini.WriteBool(L"notify_tip", L"memory_usage_tip_enable", m_general_data.memory_usage_tip.enable);
     ini.WriteInt(L"notify_tip", L"memory_tip_value", m_general_data.memory_usage_tip.tip_value);
     ini.WriteBool(L"notify_tip", L"cpu_temperature_tip_enable", m_general_data.cpu_temp_tip.enable);
@@ -778,6 +784,61 @@ UINT CTrafficMonitorApp::InitOpenHardwareMonitorLibThreadFunc(LPVOID lpParam)
     theApp.UpdateOpenHardwareMonitorEnableState();
 #endif
     return 0;
+}
+
+bool CTrafficMonitorApp::IsPawnIoInstalled()
+{
+    //LibreHardwareMonitor looks here too. Asking it would load the .NET runtime, which takes too long for the UI thread
+    CRegKey key;
+    return key.Open(HKEY_LOCAL_MACHINE, _T("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PawnIO"), KEY_READ | KEY_WOW64_64KEY) == ERROR_SUCCESS
+        || key.Open(HKEY_LOCAL_MACHINE, _T("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PawnIO"), KEY_READ | KEY_WOW64_32KEY) == ERROR_SUCCESS;
+}
+
+void CTrafficMonitorApp::InstallPawnIoInThread()
+{
+#ifndef WITHOUT_TEMPERATURE
+    if (m_installing_pawnio.exchange(true))
+        return;
+    AfxBeginThread([](LPVOID) -> UINT
+    {
+        //The full path: this program runs as administrator and must not start whatever winget.exe comes first in a search path
+        PWSTR local_app_data{};
+        std::wstring winget;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, NULL, &local_app_data)))
+            winget = std::wstring(local_app_data) + L"\\Microsoft\\WindowsApps\\winget.exe";
+        CoTaskMemFree(local_app_data);
+
+        //winget checks the installer against the hash in its catalog. Its window shows the progress
+        std::wstring command = L"\"" + winget + L"\" install --id namazso.PawnIO --exact --source winget --accept-package-agreements --accept-source-agreements";
+        STARTUPINFOW startup{ sizeof(startup) };
+        PROCESS_INFORMATION process{};
+        if (!winget.empty() && CreateProcessW(winget.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr, nullptr, &startup, &process))
+        {
+            WaitForSingleObject(process.hProcess, 10 * 60 * 1000);
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+        }
+        const bool installed = IsPawnIoInstalled();
+        const CString title = CCommon::LoadText(IDS_TRAFFICMONITOR);
+        if (installed)
+        {
+            theApp.AddUserNotice(title.GetString(), CCommon::LoadText(IDS_PAWNIO_INSTALLED).GetString());
+            //The library looks for the driver when it is created
+            {
+                CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
+                theApp.m_pMonitor.reset();
+            }
+            if (theApp.m_general_data.hardware_monitor_item != 0)
+                InitOpenHardwareMonitorLibThreadFunc(nullptr);
+        }
+        else
+        {
+            theApp.AddUserNotice(title.GetString(), CCommon::LoadText(IDS_PAWNIO_INSTALL_FAILED).GetString(), L"https://pawnio.eu/");
+        }
+        theApp.m_installing_pawnio = false;
+        return 0;
+    }, nullptr);
+#endif
 }
 
 bool  CTrafficMonitorApp::SetAutoRun(bool auto_run, bool task_scheduler)
@@ -1248,10 +1309,25 @@ void CTrafficMonitorApp::InitMenuResourse()
     taskbar_menu_plugin->AppendMenu(MF_POPUP | MF_STRING, (UINT)m_taskbar_menu_plugin_sub_menu.m_hMenu, _T("<plugin name>"));
 
     //为菜单项添加图标
+    //submenus have no command: find them by a command they contain
+    auto addIconToSubMenu = [&](const CMenu& menu, UINT command, UINT icon)
+    {
+        CMenu* popup = menu.GetSubMenu(0);
+        for (int i = 0; i < popup->GetMenuItemCount(); i++)
+        {
+            CMenu* sub_menu = popup->GetSubMenu(i);
+            if (sub_menu != nullptr && sub_menu->GetMenuState(command, MF_BYCOMMAND) != static_cast<UINT>(-1))
+            {
+                CMenuIcon::AddIconToMenuItem(popup->GetSafeHmenu(), i, TRUE, GetMenuIcon(icon));
+                break;
+            }
+        }
+    };
     auto addIconsForMainWindowMenu = [&](const CMenu& menu)
     {
         CMenuIcon::AddIconToMenuItem(menu.GetSubMenu(0)->GetSafeHmenu(), 0, TRUE, GetMenuIcon(IDI_CONNECTION));
-        CMenuIcon::AddIconToMenuItem(menu.GetSubMenu(0)->GetSafeHmenu(), 12, TRUE, GetMenuIcon(IDI_FUNCTION));
+        addIconToSubMenu(menu, ID_CHANGE_SKIN, IDI_FUNCTION);
+        addIconToSubMenu(menu, ID_ALWAYS_ON_TOP, IDI_MAIN_WINDOW);
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_NETWORK_INFO, FALSE, GetMenuIcon(IDI_INFO));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_APP_NET_USAGE, FALSE, GetMenuIcon(IDI_TASK_MANAGER));
         if (!m_win_version.IsWindows11OrLater())
@@ -1273,7 +1349,7 @@ void CTrafficMonitorApp::InitMenuResourse()
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_TRAFFIC_HISTORY, FALSE, GetMenuIcon(IDI_STATISTICS));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_PLUGIN_MANAGE, FALSE, GetMenuIcon(IDI_PLUGINS));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_OPTIONS, FALSE, GetMenuIcon(IDI_SETTINGS));
-        CMenuIcon::AddIconToMenuItem(menu.GetSubMenu(0)->GetSafeHmenu(), 15, TRUE, GetMenuIcon(IDI_HELP));
+        addIconToSubMenu(menu, ID_HELP, IDI_HELP);
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_HELP, FALSE, GetMenuIcon(IDI_HELP));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_APP_ABOUT, FALSE, GetMenuIcon(IDR_MAINFRAME));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_APP_EXIT, FALSE, GetMenuIcon(IDI_EXIT));
@@ -1298,7 +1374,8 @@ void CTrafficMonitorApp::InitMenuResourse()
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_OPEN_TASK_MANAGER, FALSE, GetMenuIcon(IDI_TASK_MANAGER));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_OPTIONS2, FALSE, GetMenuIcon(IDI_SETTINGS));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_PLUGIN_MANAGE, FALSE, GetMenuIcon(IDI_PLUGINS));
-        CMenuIcon::AddIconToMenuItem(menu.GetSubMenu(0)->GetSafeHmenu(), 14, TRUE, GetMenuIcon(IDI_HELP));
+        addIconToSubMenu(menu, ID_PLUGIN_MANAGE, IDI_FUNCTION);
+        addIconToSubMenu(menu, ID_HELP, IDI_HELP);
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_HELP, FALSE, GetMenuIcon(IDI_HELP));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_APP_ABOUT, FALSE, GetMenuIcon(IDR_MAINFRAME));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_APP_EXIT, FALSE, GetMenuIcon(IDI_EXIT));

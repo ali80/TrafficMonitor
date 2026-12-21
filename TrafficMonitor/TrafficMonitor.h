@@ -197,6 +197,9 @@ public:
     bool IsCheckingForUpdate() const { return m_checking_update; }      //是否正在检查更新
 
     void InitOpenHardwareLibInThread();     //开启一个后台线程初始化OpenHardwareMonitor
+    static bool IsPawnIoInstalled();        //the driver that is needed for the CPU and mainboard temperatures
+    void InstallPawnIoInThread();           //installs it with winget in the background and restarts the hardware monitoring
+    std::atomic<bool> m_installing_pawnio{};
     void UpdateOpenHardwareMonitorEnableState();    //更新硬件监控的启用/禁用状态
 
     //void UpdateTaskbarWndMenu();      //更新任务栏窗口右键菜单

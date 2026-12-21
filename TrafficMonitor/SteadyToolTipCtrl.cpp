@@ -70,16 +70,21 @@ void CSteadyToolTipCtrl::OnWindowPosChanging(WINDOWPOS* lpwndpos)
     lpwndpos->flags &= ~SWP_NOMOVE;
 }
 
-void CTooltipLines::AddOptional(CString& text, Line line, bool has_value, const CString& label, const CString& value)
+void CTooltipLines::AddLine(CString& text, const CString& label, const std::vector<Part>& parts)
 {
-    if (has_value)
-        m_shown |= line;
-    else if ((m_shown & line) == 0)
-        return;
-    text += _T("\r\n");
-    text += label;
-    text += _T(": ");
-    text += has_value ? value : CString(_T("\u2014"));
+    CString values;
+    for (const auto& part : parts)
+    {
+        if (part.show && part.has_value)
+            m_shown |= part.line;
+        if (!part.show || (m_shown & part.line) == 0)
+            continue;
+        if (!values.IsEmpty())
+            values += _T("  ");
+        values += part.has_value ? part.value : CString(_T("\u2014"));
+    }
+    if (!values.IsEmpty())
+        text += _T("\r\n") + label + _T(": ") + values;
 }
 
 CString CTooltipLines::Percent(int value)

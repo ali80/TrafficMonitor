@@ -633,100 +633,10 @@ HWND CTaskBarDlg::FindTaskbarHandle(bool& is_scendary_display)
 
 CString CTaskBarDlg::GetMouseTipsInfo()
 {
-    CString tip_info;
-    CString temp;
-    //Short labels, and arrows for download/upload (as in the per-app lines)
-    temp.Format(_T("%s: %s (↓ %s  ↑ %s)"), CCommon::LoadText(IDS_TIP_TODAY).GetString(),
-        CCommon::KBytesToString((theApp.m_today_up_traffic + theApp.m_today_down_traffic) / 1024u).GetString(),
-        CCommon::KBytesToString(theApp.m_today_down_traffic / 1024u).GetString(),
-        CCommon::KBytesToString(theApp.m_today_up_traffic / 1024u).GetString()
-    );
-    tip_info += temp;
-    //本月已使用的流量
-    {
-        CTrafficMonitorDlg* pMainDlg = dynamic_cast<CTrafficMonitorDlg*>(theApp.m_pMainWnd);
-        if (pMainDlg != nullptr)
-        {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_TIP_MONTH).GetString(), CCommon::KBytesToString(pMainDlg->GetThisMonthTraffic() / 1024u).GetString());
-            tip_info += temp;
-        }
-    }
-    //Speeds not shown in the window itself: "↓ 1.2 MB/s  ↑ 35 KB/s"
-    {
-        CString speeds;
-        if (!IsItemShow(TDI_DOWN))
-            speeds += _T("↓ ") + CCommon::DataSizeToString(theApp.m_in_speed, theApp.m_taskbar_data) + _T("/s");
-        if (!IsItemShow(TDI_UP))
-        {
-            if (!speeds.IsEmpty())
-                speeds += _T("  ");
-            speeds += _T("↑ ") + CCommon::DataSizeToString(theApp.m_out_speed, theApp.m_taskbar_data) + _T("/s");
-        }
-        if (!speeds.IsEmpty())
-            tip_info += _T("\r\n") + speeds;
-    }
-    if (!IsItemShow(TDI_CPU))
-    {
-        temp.Format(_T("\r\n%s: %d %%"), CCommon::LoadText(IDS_TIP_CPU), theApp.m_cpu_usage);
-        tip_info += temp;
-    }
-    if (!IsShowCpuMemory())
-    {
-        temp.Format(_T("\r\n%s: %s/%s"),
-            CCommon::LoadText(IDS_TIP_MEMORY),
-            CCommon::KBytesToString(theApp.m_used_memory), CCommon::KBytesToString(theApp.m_total_memory));
-    }
-    if (!IsItemShow(TDI_MEMORY))
-    {
-        temp.Format(_T("\r\n%s: %s/%s (%d %%)"), CCommon::LoadText(IDS_TIP_MEMORY),
-            CCommon::KBytesToString(theApp.m_used_memory),
-            CCommon::KBytesToString(theApp.m_total_memory), theApp.m_memory_usage);
-        tip_info += temp;
-    }
-    else
-    {
-        temp.Format(_T("\r\n%s: %s/%s"), CCommon::LoadText(IDS_TIP_MEMORY),
-            CCommon::KBytesToString(theApp.m_used_memory),
-            CCommon::KBytesToString(theApp.m_total_memory));
-        tip_info += temp;
-    }
-    if (!IsItemShow(TDI_CPU_FREQ))
-        m_tooltip_lines.AddOptional(tip_info, CTooltipLines::CPU_FREQ, theApp.m_cpu_freq > 0,
-            CCommon::LoadText(IDS_TIP_CPU), CCommon::FreqToString(theApp.m_cpu_freq, theApp.m_taskbar_data));
-
-    if (!IsItemShow(TDI_GPU_USAGE))
-        m_tooltip_lines.AddOptional(tip_info, CTooltipLines::GPU_USAGE, theApp.m_gpu_usage >= 0,
-            CCommon::LoadText(IDS_TIP_GPU), CTooltipLines::Percent(theApp.m_gpu_usage));
-
-#ifndef WITHOUT_TEMPERATURE
-    CTrafficMonitorDlg* pMainWnd = dynamic_cast<CTrafficMonitorDlg*>(theApp.m_pMainWnd);
-    if (pMainWnd->IsTemperatureNeeded())
-    {
-        if (!IsItemShow(TDI_CPU_TEMP))
-            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::CPU_TEMP, theApp.m_cpu_temperature > 0,
-                CCommon::LoadText(IDS_TIP_CPU), CCommon::TemperatureToString(theApp.m_cpu_temperature, theApp.m_taskbar_data));
-        if (!IsItemShow(TDI_GPU_TEMP))
-            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::GPU_TEMP, theApp.m_gpu_temperature > 0,
-                CCommon::LoadText(IDS_TIP_GPU), CCommon::TemperatureToString(theApp.m_gpu_temperature, theApp.m_taskbar_data));
-        if (!IsItemShow(TDI_HDD_TEMP))
-            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::HDD_TEMP, theApp.m_hdd_temperature > 0,
-                CCommon::LoadText(IDS_TIP_DISK), CCommon::TemperatureToString(theApp.m_hdd_temperature, theApp.m_taskbar_data));
-        if (!IsItemShow(TDI_MAIN_BOARD_TEMP))
-            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::MAINBOARD_TEMP, theApp.m_main_board_temperature > 0,
-                CCommon::LoadText(IDS_TIP_BOARD), CCommon::TemperatureToString(theApp.m_main_board_temperature, theApp.m_taskbar_data));
-    }
-#endif
-    if (!IsItemShow(TDI_HDD_USAGE))
-        m_tooltip_lines.AddOptional(tip_info, CTooltipLines::HDD_USAGE, theApp.m_hdd_usage >= 0,
-            CCommon::LoadText(IDS_TIP_DISK), CTooltipLines::Percent(theApp.m_hdd_usage));
-
-    //添加插件项目的鼠标提示
-    //the programs using the network most
-    tip_info += CAppNetUsageDlg::GetTooltipText(theApp.m_taskbar_data);
-
-    tip_info += theApp.GetPlauginTooltipInfo().c_str();
-
-    return tip_info;
+    CTrafficMonitorDlg* main_wnd = CTrafficMonitorDlg::Instance();
+    if (main_wnd == nullptr)
+        return CString();
+    return main_wnd->BuildTooltip(theApp.m_taskbar_data, [this](DisplayItem item) { return IsItemShow(item); }, m_tooltip_lines);
 }
 
 void CTaskBarDlg::SetTextFont()

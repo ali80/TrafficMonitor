@@ -49,6 +49,7 @@ void CGeneralSettingsDlg::SetControlMouseWheelEnable(bool enable)
     m_traffic_tip_combo.SetMouseWheelEnable(enable);
     m_language_combo.SetMouseWheelEnable(enable);
     m_traffic_tip_edit.SetMouseWheelEnable(enable);
+    m_month_limit_edit.SetMouseWheelEnable(enable);
     m_memory_tip_edit.SetMouseWheelEnable(enable);
     m_monitor_span_edit.SetMouseWheelEnable(enable);
     m_cpu_temp_tip_edit.SetMouseWheelEnable(enable);
@@ -91,6 +92,14 @@ bool CGeneralSettingsDlg::InitializeControls()
         { CtrlTextInfo::L3, IDC_TODAY_TRAFFIC_TIP_EDIT },
         { CtrlTextInfo::L2, IDC_TODAY_TRAFFIC_TIP_COMBO },
         { CtrlTextInfo::L1, IDC_TODAY_TRAFFIC_BACK_STATIC}
+        });
+    RepositionTextBasedControls({
+        { CtrlTextInfo::L4, IDC_MONTH_LIMIT_CHECK, CtrlTextInfo::W24 },
+        { CtrlTextInfo::L3, IDC_MONTH_LIMIT_EDIT },
+        { CtrlTextInfo::L2, IDC_MONTH_LIMIT_STATIC }
+        });
+    RepositionTextBasedControls({
+        { CtrlTextInfo::L4, IDC_SETUP_TEMPERATURE_BUTTON, CtrlTextInfo::W16 }
         });
     //调整“内存使用率已达到”、“温度已达到”这几行控件的水平位置
     RepositionTextBasedControls({
@@ -183,6 +192,7 @@ void CGeneralSettingsDlg::DoDataExchange(CDataExchange* pDX)
 {
     CTabDlg::DoDataExchange(pDX);
     DDX_Control(pDX, IDC_TODAY_TRAFFIC_TIP_EDIT, m_traffic_tip_edit);
+    DDX_Control(pDX, IDC_MONTH_LIMIT_EDIT, m_month_limit_edit);
     DDX_Control(pDX, IDC_TODAY_TRAFFIC_TIP_COMBO, m_traffic_tip_combo);
     DDX_Control(pDX, IDC_MEMORY_USAGE_TIP_EDIT, m_memory_tip_edit);
     DDX_Control(pDX, IDC_LANGUAGE_COMBO, m_language_combo);
@@ -200,6 +210,7 @@ void CGeneralSettingsDlg::DoDataExchange(CDataExchange* pDX)
 void CGeneralSettingsDlg::SetControlEnable()
 {
     m_traffic_tip_edit.EnableWindow(m_data.traffic_tip_enable);
+    m_month_limit_edit.EnableWindow(m_data.month_limit_enable);
     m_traffic_tip_combo.EnableWindow(m_data.traffic_tip_enable);
     m_memory_tip_edit.EnableWindow(m_data.memory_usage_tip.enable);
     m_cpu_temp_tip_edit.EnableWindow(m_data.cpu_temp_tip.enable);
@@ -228,6 +239,8 @@ BEGIN_MESSAGE_MAP(CGeneralSettingsDlg, CTabDlg)
     ON_BN_CLICKED(IDC_CHECK_UPDATE_CHECK, &CGeneralSettingsDlg::OnBnClickedCheckUpdateCheck)
     ON_BN_CLICKED(IDC_AUTO_RUN_CHECK, &CGeneralSettingsDlg::OnBnClickedAutoRunCheck)
     ON_BN_CLICKED(IDC_TODAY_TRAFFIC_TIP_CHECK, &CGeneralSettingsDlg::OnBnClickedTodayTrafficTipCheck)
+    ON_BN_CLICKED(IDC_MONTH_LIMIT_CHECK, &CGeneralSettingsDlg::OnBnClickedMonthLimitCheck)
+    ON_BN_CLICKED(IDC_SETUP_TEMPERATURE_BUTTON, &CGeneralSettingsDlg::OnBnClickedSetupTemperatureButton)
     ON_BN_CLICKED(IDC_MEMORY_USAGE_TIP_CHECK, &CGeneralSettingsDlg::OnBnClickedMemoryUsageTipCheck)
     ON_BN_CLICKED(IDC_OPEN_CONFIG_PATH_BUTTON, &CGeneralSettingsDlg::OnBnClickedOpenConfigPathButton)
     ON_BN_CLICKED(IDC_SHOW_ALL_CONNECTION_CHECK, &CGeneralSettingsDlg::OnBnClickedShowAllConnectionCheck)
@@ -341,6 +354,9 @@ BOOL CGeneralSettingsDlg::OnInitDialog()
     m_traffic_tip_combo.AddString(_T("MB"));
     m_traffic_tip_combo.AddString(_T("GB"));
     m_traffic_tip_combo.SetCurSel(m_data.traffic_tip_unit);
+    CheckDlgButton(IDC_MONTH_LIMIT_CHECK, m_data.month_limit_enable);
+    m_month_limit_edit.SetRange(1, 100000);
+    m_month_limit_edit.SetValue(m_data.month_limit_gb);
     CheckDlgButton(IDC_MEMORY_USAGE_TIP_CHECK, m_data.memory_usage_tip.enable);
     m_memory_tip_edit.SetRange(1, 100);
     m_memory_tip_edit.SetValue(m_data.memory_usage_tip.tip_value);
@@ -468,6 +484,7 @@ BOOL CGeneralSettingsDlg::OnInitDialog()
     //EnableDlgCtrl(IDC_SELECT_HDD_STATIC, false);
     EnableDlgCtrl(IDC_SELECT_CPU_STATIC, false);
     EnableDlgCtrl(IDC_HARDWARE_MONITOR_STATIC, false);
+    EnableDlgCtrl(IDC_SETUP_TEMPERATURE_BUTTON, false);
 #endif
 
     m_plugin_manager_btn.SetIcon(theApp.GetMenuIcon(IDI_PLUGINS));
@@ -509,6 +526,7 @@ void CGeneralSettingsDlg::OnOK()
     if (m_data.traffic_tip_value < 1) m_data.traffic_tip_value = 1;
     if (m_data.traffic_tip_value > 32767) m_data.traffic_tip_value = 32767;
     m_data.traffic_tip_unit = m_traffic_tip_combo.GetCurSel();
+    m_data.month_limit_gb = (std::min)((std::max)(m_month_limit_edit.GetValue(), 1), 100000);
 
     auto checkTipValue = [](int& value)
     {
@@ -562,6 +580,36 @@ void CGeneralSettingsDlg::OnOK()
     //m_taskbar_item_modified = (theApp.m_taskbar_data.display_item != taskbar_displat_item_ori);
 
     CTabDlg::OnOK();
+}
+
+
+void CGeneralSettingsDlg::OnBnClickedMonthLimitCheck()
+{
+    m_data.month_limit_enable = (IsDlgButtonChecked(IDC_MONTH_LIMIT_CHECK) != 0);
+    SetControlEnable();
+}
+
+
+void CGeneralSettingsDlg::OnBnClickedSetupTemperatureButton()
+{
+    //Turns everything on and installs the driver that the CPU and mainboard temperatures need
+    if (!ShowHardwareMonitorWarning())
+        return;
+    if (!CTrafficMonitorApp::IsPawnIoInstalled() && !theApp.m_installing_pawnio)
+    {
+        const int answer = MessageBox(CCommon::LoadText(IDS_PAWNIO_INSTALL_CONFIRM), APP_NAME, MB_YESNOCANCEL | MB_ICONQUESTION);
+        if (answer == IDCANCEL)
+            return;
+        if (answer == IDYES)
+            theApp.InstallPawnIoInThread();
+    }
+    for (auto [item, id] : { std::pair{ HI_CPU, IDC_CPU_CHECK }, std::pair{ HI_GPU, IDC_GPU_CHECK }, std::pair{ HI_HDD, IDC_HDD_CHECK }, std::pair{ HI_MBD, IDC_MBD_CHECK } })
+    {
+        m_data.SetHardwareEnable(item, true);
+        CheckDlgButton(id, BST_CHECKED);
+    }
+    SetControlEnable();
+    MessageBox(CCommon::LoadText(IDS_TEMPERATURE_SETUP_DONE), APP_NAME, MB_OK | MB_ICONINFORMATION);
 }
 
 

@@ -148,9 +148,9 @@ BEGIN_MESSAGE_MAP(CTrafficMonitorDlg, CDialog)
 END_MESSAGE_MAP()
 
 
-CString CTrafficMonitorDlg::GetMouseTipsInfo()
+CString CTrafficMonitorDlg::BuildTooltip(const PublicSettingData& cfg, const std::function<bool(DisplayItem)>& is_shown, CTooltipLines& lines)
 {
-    CString tip_info;
+    CString text;
     CString temp;
     //Short labels, and arrows for download/upload (as in the per-app lines)
     temp.Format(_T("%s: %s (↓ %s  ↑ %s)"), CCommon::LoadText(IDS_TIP_TODAY).GetString(),
@@ -158,90 +158,70 @@ CString CTrafficMonitorDlg::GetMouseTipsInfo()
         CCommon::KBytesToString(theApp.m_today_down_traffic / 1024u).GetString(),
         CCommon::KBytesToString(theApp.m_today_up_traffic / 1024u).GetString()
     );
-    tip_info += temp;
-    //本月已使用的流量
+    text += temp;
+    temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_TIP_MONTH).GetString(), CCommon::KBytesToString(GetThisMonthTraffic() / 1024u).GetString());
+    text += temp;
+    if (theApp.m_general_data.month_limit_enable)
     {
-        CTrafficMonitorDlg* pMainDlg = dynamic_cast<CTrafficMonitorDlg*>(theApp.m_pMainWnd);
-        if (pMainDlg != nullptr)
-        {
-            temp.Format(_T("\r\n%s: %s"), CCommon::LoadText(IDS_TIP_MONTH).GetString(), CCommon::KBytesToString(pMainDlg->GetThisMonthTraffic() / 1024u).GetString());
-            tip_info += temp;
-        }
+        const unsigned __int64 limit = theApp.m_general_data.GetMonthLimit();
+        temp.Format(_T(" / %s (%d %%)"), CCommon::KBytesToString(limit / 1024u).GetString(), static_cast<int>(GetThisMonthTraffic() * 100 / limit));
+        text += temp;
     }
-    const CSkinFile::Layout& skin_layout{ theApp.m_cfg_data.m_show_more_info ? m_skin.GetLayoutInfo().layout_l : m_skin.GetLayoutInfo().layout_s }; //当前的皮肤布局
-    //Speeds not shown in the window itself: "↓ 1.2 MB/s  ↑ 35 KB/s"
+
+    //Values the window itself shows are left out
+    CString speeds;
+    if (!is_shown(TDI_DOWN))
+        speeds += _T("↓ ") + CCommon::DataSizeToString(theApp.m_in_speed, cfg) + _T("/s");
+    if (!is_shown(TDI_UP))
     {
-        CString speeds;
-        if (!skin_layout.GetItem(TDI_DOWN).show)
-            speeds += _T("↓ ") + CCommon::DataSizeToString(theApp.m_in_speed, theApp.m_main_wnd_data) + _T("/s");
-        if (!skin_layout.GetItem(TDI_UP).show)
-        {
-            if (!speeds.IsEmpty())
-                speeds += _T("  ");
-            speeds += _T("↑ ") + CCommon::DataSizeToString(theApp.m_out_speed, theApp.m_main_wnd_data) + _T("/s");
-        }
         if (!speeds.IsEmpty())
-            tip_info += _T("\r\n") + speeds;
+            speeds += _T("  ");
+        speeds += _T("↑ ") + CCommon::DataSizeToString(theApp.m_out_speed, cfg) + _T("/s");
     }
-    if (!skin_layout.GetItem(TDI_CPU).show)
+    if (!speeds.IsEmpty())
+        text += _T("\r\n") + speeds;
+
+    temp.Format(_T("\r\n%s: %s/%s"), CCommon::LoadText(IDS_TIP_MEMORY).GetString(),
+        CCommon::KBytesToString(theApp.m_used_memory).GetString(), CCommon::KBytesToString(theApp.m_total_memory).GetString());
+    text += temp;
+    if (!is_shown(TDI_MEMORY))
+        text += _T("  ") + CTooltipLines::Percent(theApp.m_memory_usage);
+
+    //One line for each piece of hardware
+    using L = CTooltipLines;
+    auto show_temperature = [&](HardwareItem hardware, DisplayItem item)
     {
-        temp.Format(_T("\r\n%s: %d %%"), CCommon::LoadText(IDS_TIP_CPU), theApp.m_cpu_usage);
-        tip_info += temp;
-    }
-    if (!skin_layout.GetItem(TDI_MEMORY).show)
-    {
-        temp.Format(_T("\r\n%s: %s/%s (%d %%)"), CCommon::LoadText(IDS_TIP_MEMORY),
-            CCommon::KBytesToString(theApp.m_used_memory),
-            CCommon::KBytesToString(theApp.m_total_memory), theApp.m_memory_usage);
-        tip_info += temp;
-    }
-    else
-    {
-        temp.Format(_T("\r\n%s: %s/%s"), CCommon::LoadText(IDS_TIP_MEMORY),
-            CCommon::KBytesToString(theApp.m_used_memory),
-            CCommon::KBytesToString(theApp.m_total_memory));
-        tip_info += temp;
-    }
-    if (!skin_layout.GetItem(TDI_CPU_FREQ).show)
-        m_tooltip_lines.AddOptional(tip_info, CTooltipLines::CPU_FREQ, theApp.m_cpu_freq >= 0,
-            CCommon::LoadText(IDS_TIP_CPU), CCommon::FreqToString(theApp.m_cpu_freq, theApp.m_main_wnd_data));
-    if (!skin_layout.GetItem(TDI_GPU_USAGE).show)
-        m_tooltip_lines.AddOptional(tip_info, CTooltipLines::GPU_USAGE, theApp.m_gpu_usage >= 0,
-            CCommon::LoadText(IDS_TIP_GPU), CTooltipLines::Percent(theApp.m_gpu_usage));
-#ifndef WITHOUT_TEMPERATURE
-    if (IsTemperatureNeeded())
-    {
-        if (theApp.m_general_data.IsHardwareEnable(HI_CPU) && !skin_layout.GetItem(TDI_CPU_TEMP).show)
-            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::CPU_TEMP, theApp.m_cpu_temperature > 0,
-                CCommon::LoadText(IDS_TIP_CPU), CCommon::TemperatureToString(theApp.m_cpu_temperature, theApp.m_main_wnd_data));
-        if (theApp.m_general_data.IsHardwareEnable(HI_GPU) && !skin_layout.GetItem(TDI_GPU_TEMP).show)
-            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::GPU_TEMP, theApp.m_gpu_temperature > 0,
-                CCommon::LoadText(IDS_TIP_GPU), CCommon::TemperatureToString(theApp.m_gpu_temperature, theApp.m_main_wnd_data));
-        if (theApp.m_general_data.IsHardwareEnable(HI_HDD) && !skin_layout.GetItem(TDI_HDD_TEMP).show)
-            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::HDD_TEMP, theApp.m_hdd_temperature > 0,
-                CCommon::LoadText(IDS_TIP_DISK), CCommon::TemperatureToString(theApp.m_hdd_temperature, theApp.m_main_wnd_data));
-        if (theApp.m_general_data.IsHardwareEnable(HI_MBD) && !skin_layout.GetItem(TDI_MAIN_BOARD_TEMP).show)
-            m_tooltip_lines.AddOptional(tip_info, CTooltipLines::MAINBOARD_TEMP, theApp.m_main_board_temperature > 0,
-                CCommon::LoadText(IDS_TIP_BOARD), CCommon::TemperatureToString(theApp.m_main_board_temperature, theApp.m_main_wnd_data));
-    }
+#ifdef WITHOUT_TEMPERATURE
+        return false;
+#else
+        return theApp.m_general_data.IsHardwareEnable(hardware) && !is_shown(item);
 #endif
-    if (!skin_layout.GetItem(TDI_HDD_USAGE).show)
-        m_tooltip_lines.AddOptional(tip_info, CTooltipLines::HDD_USAGE, theApp.m_hdd_usage >= 0,
-            CCommon::LoadText(IDS_TIP_DISK), CTooltipLines::Percent(theApp.m_hdd_usage));
+    };
+    lines.AddLine(text, CCommon::LoadText(IDS_TIP_CPU), {
+        { L::CPU_USAGE, !is_shown(TDI_CPU), theApp.m_cpu_usage >= 0, L::Percent(theApp.m_cpu_usage) },
+        { L::CPU_FREQ, !is_shown(TDI_CPU_FREQ), theApp.m_cpu_freq > 0, CCommon::FreqToString(theApp.m_cpu_freq, cfg) },
+        { L::CPU_TEMP, show_temperature(HI_CPU, TDI_CPU_TEMP), theApp.m_cpu_temperature > 0, CCommon::TemperatureToString(theApp.m_cpu_temperature, cfg) } });
+    lines.AddLine(text, CCommon::LoadText(IDS_TIP_GPU), {
+        { L::GPU_USAGE, !is_shown(TDI_GPU_USAGE), theApp.m_gpu_usage >= 0, L::Percent(theApp.m_gpu_usage) },
+        { L::GPU_TEMP, show_temperature(HI_GPU, TDI_GPU_TEMP), theApp.m_gpu_temperature > 0, CCommon::TemperatureToString(theApp.m_gpu_temperature, cfg) } });
+    lines.AddLine(text, CCommon::LoadText(IDS_TIP_DISK), {
+        { L::HDD_USAGE, !is_shown(TDI_HDD_USAGE), theApp.m_hdd_usage >= 0, L::Percent(theApp.m_hdd_usage) },
+        { L::HDD_TEMP, show_temperature(HI_HDD, TDI_HDD_TEMP), theApp.m_hdd_temperature > 0, CCommon::TemperatureToString(theApp.m_hdd_temperature, cfg) } });
+    lines.AddLine(text, CCommon::LoadText(IDS_TIP_BOARD), {
+        { L::MAINBOARD_TEMP, show_temperature(HI_MBD, TDI_MAIN_BOARD_TEMP), theApp.m_main_board_temperature > 0, CCommon::TemperatureToString(theApp.m_main_board_temperature, cfg) } });
 
     //the programs using the network most
-    tip_info += CAppNetUsageDlg::GetTooltipText(theApp.m_main_wnd_data);
+    text += CAppNetUsageDlg::GetTooltipText(cfg);
 
     //添加插件项目的鼠标提示
-    tip_info += theApp.GetPlauginTooltipInfo().c_str();
+    text += theApp.GetPlauginTooltipInfo().c_str();
+    return text;
+}
 
-    //if (IsTaskbarWndValid())
-    //{
-    //    tip_info += L"\r\n";
-    //    tip_info += m_tBarDlg->GetTaskbarDebugString().c_str();
-    //}
-
-    return tip_info;
+CString CTrafficMonitorDlg::GetMouseTipsInfo()
+{
+    const CSkinFile::Layout& skin_layout{ theApp.m_cfg_data.m_show_more_info ? m_skin.GetLayoutInfo().layout_l : m_skin.GetLayoutInfo().layout_s }; //当前的皮肤布局
+    return BuildTooltip(theApp.m_main_wnd_data, [&](DisplayItem item) { return skin_layout.GetItem(item).show; }, m_tooltip_lines);
 }
 
 void CTrafficMonitorDlg::SetTransparency()
@@ -2106,6 +2086,8 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
             last_today_traffic = today_traffic;
         }
 
+        CheckMonthLimit();
+
         CWindowsSettingHelper::CheckWindows10LightTheme();        //每隔1秒钟检查一下当前系统是否为白色主题
 
         //根据当前Win10颜色模式自动切换任务栏颜色
@@ -3560,6 +3542,37 @@ void CTrafficMonitorDlg::UpdateMonthTraffic()
             total_kb += traffic.kBytes();
     }
     m_month_traffic_before_today_kb = total_kb;
+    m_month_traffic_ready = true;
+}
+
+void CTrafficMonitorDlg::CheckMonthLimit()
+{
+    //The part of the month before today is not known until the monitor thread has added it up
+    if (!m_month_traffic_ready || !theApp.m_general_data.month_limit_enable)
+        return;
+    const unsigned __int64 limit = theApp.m_general_data.GetMonthLimit();
+    const unsigned __int64 used = GetThisMonthTraffic();
+    const int level = (used >= limit ? 100 : (used >= limit / 100 * 80 ? 80 : 0));
+
+    //What was warned about is remembered as yyyymm * 1000 + level, so a restart does not warn again
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const int state = (now.wYear * 100 + now.wMonth) * 1000 + level;
+    int& notified = theApp.m_general_data.month_limit_notified;
+    if (state == notified)
+        return;
+    //A higher level in the same month, or any level in a new month. Otherwise the limit was raised: only remember it
+    const bool warn = (level > 0 && (state / 1000 != notified / 1000 || state > notified));
+    if (warn)
+    {
+        CString message = CCommon::LoadTextFormat(level == 100 ? IDS_MONTH_LIMIT_REACHED : IDS_MONTH_LIMIT_NEAR,
+            { CCommon::KBytesToString(used / 1024u), CCommon::KBytesToString(limit / 1024u) });
+        //The notification icon may not be there yet after sign-in: try again a second later
+        if (!ShowNotifyTip(CCommon::LoadText(_T("TrafficMonitor "), IDS_NOTIFY, _T("")), message.GetString()))
+            return;
+    }
+    notified = state;
+    theApp.SaveConfig();
 }
 
 unsigned __int64 CTrafficMonitorDlg::GetThisMonthTraffic()

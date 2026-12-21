@@ -39,6 +39,7 @@ protected:
 
     //控件变量
     CSpinEdit m_traffic_tip_edit;
+    CSpinEdit m_month_limit_edit;
     CComboBox2 m_traffic_tip_combo;
     CSpinEdit m_memory_tip_edit;
     CComboBox2 m_language_combo;
@@ -76,6 +77,8 @@ public:
     afx_msg void OnBnClickedCheckUpdateCheck();
     afx_msg void OnBnClickedAutoRunCheck();
     virtual void OnOK();
+    afx_msg void OnBnClickedMonthLimitCheck();
+    afx_msg void OnBnClickedSetupTemperatureButton();
     afx_msg void OnBnClickedTodayTrafficTipCheck();
     afx_msg void OnBnClickedMemoryUsageTipCheck();
     afx_msg void OnBnClickedOpenConfigPathButton();

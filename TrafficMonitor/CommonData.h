@@ -366,6 +366,11 @@ struct GeneralSettingData
     int traffic_tip_value;                  //要提示的流量临界值
     int traffic_tip_unit{};                 //要提示的流量值的单位（0: MB, 1: GB）
 
+    bool month_limit_enable{ false };       //warn at 80% and 100% of a monthly amount of data
+    int month_limit_gb{ 100 };
+    int month_limit_notified{};             //the last warning: yyyymm * 1000 + percent
+    unsigned __int64 GetMonthLimit() const { return static_cast<unsigned __int64>(month_limit_gb < 1 ? 1 : month_limit_gb) << 30; }
+
     struct NotifyTipSettings        //超过某个值时弹出提示的设置
     {
         bool enable;                //是否启用提示

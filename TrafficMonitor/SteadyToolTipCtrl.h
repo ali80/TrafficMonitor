@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include <vector>
 
 // A tooltip that keeps its size while it is shown.
 // The mouse tooltips are updated every second; a standard tooltip then resizes to its new text, and because it is
@@ -31,10 +32,19 @@ public:
         HDD_TEMP = 1u << 4,
         MAINBOARD_TEMP = 1u << 5,
         HDD_USAGE = 1u << 6,
+        CPU_USAGE = 1u << 7,
     };
 
-    // Adds "<label>: <value>" on a new line, or "<label>: -" when there is no value but the line was shown before
-    void AddOptional(CString& text, Line line, bool has_value, const CString& label, const CString& value);
+    struct Part
+    {
+        Line line;
+        bool show;          // false: leave this value out
+        bool has_value;
+        CString value;
+    };
+    // Adds "<label>: <value>  <value>..." on a new line. A value that is missing is shown as a dash if it was there
+    // before. The line is left out when it has no values.
+    void AddLine(CString& text, const CString& label, const std::vector<Part>& parts);
 
     static CString Percent(int value);
 

@@ -209,6 +209,12 @@ public:
 
 protected:
     CString GetMouseTipsInfo();     //获取鼠标提示信息
+    void CheckMonthLimit();         //warns when the traffic of this month gets close to the limit or reaches it
+    std::atomic<bool> m_month_traffic_ready{};      //m_month_traffic_before_today_kb is known
+public:
+    //The text of the mouse tooltips. is_shown: whether the window itself shows an item (it is left out then)
+    CString BuildTooltip(const PublicSettingData& cfg, const std::function<bool(DisplayItem)>& is_shown, CTooltipLines& lines);
+protected:
     void SetTransparency();         //根据m_transparency的值设置窗口透明度
     void SetTransparency(int transparency);
 public:

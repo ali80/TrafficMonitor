@@ -11,6 +11,7 @@ namespace
     const UINT_PTR REFRESH_TIMER_ID = 1;
     const int MAX_TOOLTIP_APPS = 3;
     const int MAX_TOOLTIP_NAME_LENGTH = 40;
+    const unsigned __int64 MIN_TOOLTIP_SPEED = 100;     // bytes per second: less than this is shown as 0.0x KB/s, which says nothing
     const ULONGLONG RESORT_INTERVAL_MS = 5000;  // the rows are sorted again at most this often
 }
 
@@ -57,7 +58,7 @@ CString CAppNetUsageDlg::GetTooltipText(const PublicSettingData& cfg)
     // so the lines do not change at every update
     for (const auto& app : CAppNetMonitor::Instance().GetApps())
     {
-        if (app.AvgTotalSpeed() == 0 || count >= MAX_TOOLTIP_APPS)
+        if (app.AvgTotalSpeed() < MIN_TOOLTIP_SPEED || count >= MAX_TOOLTIP_APPS)
             break;
         CString name = GetAppDisplayName(app);
         if (name.GetLength() > MAX_TOOLTIP_NAME_LENGTH)
