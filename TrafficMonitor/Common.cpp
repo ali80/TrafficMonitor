@@ -1218,10 +1218,20 @@ CString CCommon::GetTextResource(UINT id, int code_type)
 
 CString CCommon::GetLastCompileTime()
 {
-    CString str_compile_time = GetTextResource(IDR_COMPILE_TIME, 0);
-    str_compile_time.Replace(_T("\r\n"), _T(""));
-    str_compile_time.Delete(str_compile_time.GetLength() - 1, 1);
-    return str_compile_time;
+    // Written by print_compile_time.bat: seconds since 1970, then the commit
+    const CString text = GetTextResource(IDR_COMPILE_TIME, 0);
+    int position = 0;
+    const __time64_t seconds = _wtoi64(text.Tokenize(_T("\r\n"), position));
+    if (seconds <= 0)
+        return CString();
+    CString result = CTime(seconds).Format(_T("%Y-%m-%d %H:%M"));
+    if (position >= 0)
+    {
+        CString commit = text.Tokenize(_T("\r\n"), position).Trim();
+        if (commit.GetLength() >= 7 && commit.GetLength() <= 40)
+            result += _T(" (") + commit + _T(")");
+    }
+    return result;
 }
 
 HICON CCommon::LoadIconResource(UINT id, int size)

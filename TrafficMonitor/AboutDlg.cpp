@@ -5,12 +5,20 @@
 #include "MessageDlg.h"
 #include "DrawCommon.h"
 
+namespace
+{
+    const wchar_t* const SOURCE_URL = L"https://github.com/ali80/TrafficMonitor";
+    const wchar_t* const ORIGINAL_URL = L"https://github.com/zhongyang219/TrafficMonitor";
+}
+
 BEGIN_MESSAGE_MAP(CAboutDlg, CBaseDialog)
     //ON_STN_CLICKED(IDC_STATIC_DONATE, &CAboutDlg::OnStnClickedStaticDonate)
     ON_MESSAGE(WM_LINK_CLICKED, &CAboutDlg::OnLinkClicked)
     ON_WM_PAINT()
     ON_WM_ERASEBKGND()
     ON_WM_CTLCOLOR()
+    ON_WM_DESTROY()
+    ON_BN_CLICKED(IDC_ABOUT_UPDATE_BUTTON, &CAboutDlg::OnBnClickedCheckUpdate)
 END_MESSAGE_MAP()
 
 CAboutDlg::CAboutDlg() : CBaseDialog(IDD_ABOUTBOX)
@@ -20,16 +28,14 @@ CAboutDlg::CAboutDlg() : CBaseDialog(IDD_ABOUTBOX)
 void CAboutDlg::DoDataExchange(CDataExchange* pDX)
 {
     CBaseDialog::DoDataExchange(pDX);
-    DDX_Control(pDX, IDC_STATIC_MAIL, m_mail);
-    DDX_Control(pDX, IDC_STATIC_ACKNOWLEDGEMENT, m_acknowledgement);
+    DDX_Control(pDX, IDC_ABOUT_RELEASE_LINK, m_release_link);
     DDX_Control(pDX, IDC_STATIC_GITHUB, m_github);
-    DDX_Control(pDX, IDC_TRANSLATOR_STATIC, m_translator_static);
+    DDX_Control(pDX, IDC_ABOUT_ORIGINAL_LINK, m_original_link);
     DDX_Control(pDX, IDC_STATIC_LICENSE, m_license);
+    DDX_Control(pDX, IDC_STATIC_ACKNOWLEDGEMENT, m_acknowledgement);
     DDX_Control(pDX, IDC_OPENHARDWAREMONITOR_LINK, m_openhardwaremonitor_link);
     DDX_Control(pDX, IDC_TINYXML2_LINK, m_tinyxml2_link);
-    DDX_Control(pDX, IDC_MUSICPLAYER2_LINK, m_musicplayer2_link);
-    DDX_Control(pDX, IDC_SIMPLENOTEPAD_LINK, m_simplenotepad_link);
-    DDX_Control(pDX, IDC_STATIC_GITEE, m_gitee);
+    DDX_Control(pDX, IDC_TRANSLATOR_STATIC, m_translator_static);
 }
 
 CString CAboutDlg::GetDonateList()
@@ -45,105 +51,75 @@ CString CAboutDlg::GetDialogName() const
 bool CAboutDlg::InitializeControls()
 {
     RepositionTextBasedControls({
-        { CtrlTextInfo::L4, IDC_STATIC_MAIL },
-        { CtrlTextInfo::L3, IDC_STATIC_GITHUB },
-        { CtrlTextInfo::L2, IDC_STATIC_GITEE },
-        { CtrlTextInfo::L4, IDC_STATIC_LICENSE },
-        { CtrlTextInfo::L3, IDC_STATIC_DONATE },
+        { CtrlTextInfo::L4, IDC_ABOUT_RELEASE_LINK },
+        { CtrlTextInfo::L3, IDC_STATIC_GITHUB }
+        });
+    RepositionTextBasedControls({
+        { CtrlTextInfo::L4, IDC_ABOUT_ORIGINAL_LINK },
+        { CtrlTextInfo::L3, IDC_STATIC_LICENSE },
         { CtrlTextInfo::L2, IDC_STATIC_ACKNOWLEDGEMENT }
+        });
+    RepositionTextBasedControls({
+        { CtrlTextInfo::L4, IDC_ABOUT_UPDATE_BUTTON, CtrlTextInfo::W32 }
         });
     return true;
 }
 
-CRect CAboutDlg::CalculatePicRect()
+int CAboutDlg::TopOf(UINT id)
 {
     CRect rect;
-    GetClientRect(rect);
-    CRect rc_pic = rect;
-    ::GetWindowRect(GetDlgItem(IDC_STATIC_VERSION)->GetSafeHwnd(), rect);
+    GetDlgItem(id)->GetWindowRect(rect);
     ScreenToClient(rect);
-    rc_pic.bottom = rect.top - theApp.DPI(6);
-    if (rc_pic.Height() <= 0)
-        rc_pic.bottom = rc_pic.top + theApp.DPI(50);
-    return rc_pic;
+    return rect.top;
 }
 
 BOOL CAboutDlg::OnInitDialog()
 {
     CBaseDialog::OnInitDialog();
-
-    // TODO:  在此添加额外的初始化
     SetRememberDlgSize(false);
 
-    m_mail.SetURL(_T("mailto:zhongyang219@hotmail.com"));   //设置超链接
-    //m_check_update.SetURL(_T("http://pan.baidu.com/s/1c1LkPQ4"));
-    m_github.SetURL(_T("https://github.com/zhongyang219/TrafficMonitor"));
-    m_gitee.SetURL(_T("https://gitee.com/zhongyang219/TrafficMonitor"));
-    m_acknowledgement.SetLinkIsURL(false);
-    m_license.SetLinkIsURL(false);
+    // Version, for example "1.87.0 (x64, full edition)"
+    CString version = VERSION;
+#ifdef _M_ARM64EC
+    version += _T(" (Arm64EC, ");
+#elif defined(_M_X64)
+    version += _T(" (x64, ");
+#else
+    version += _T(" (x86, ");
+#endif
+#ifdef WITHOUT_TEMPERATURE
+    version += CCommon::LoadText(IDS_ABOUT_LITE);
+#else
+    version += CCommon::LoadText(IDS_ABOUT_FULL);
+#endif
+    version += _T(")");
+#ifdef _DEBUG
+    version += _T(" (Debug)");
+#endif
+    SetDlgItemText(IDC_STATIC_VERSION, version);
+    SetDlgItemText(IDC_ABOUT_BUILT_STATIC, CCommon::GetLastCompileTime());
+    SetDlgItemText(IDC_STATIC_COPYRIGHT, CCommon::LoadTextFormat(IDS_ABOUT_BASED_ON, { COPYRITE_YEAR }));
 
+    m_release_link.SetURL(CString(SOURCE_URL) + _T("/releases/tag/v") + VERSION);
+    m_github.SetURL(SOURCE_URL);
+    m_original_link.SetURL(ORIGINAL_URL);
+    m_license.SetLinkIsURL(false);
+    m_acknowledgement.SetLinkIsURL(false);
     m_openhardwaremonitor_link.SetURL(_T("https://github.com/LibreHardwareMonitor/LibreHardwareMonitor"));
     m_tinyxml2_link.SetURL(_T("https://github.com/leethomason/tinyxml2"));
-    m_musicplayer2_link.SetURL(_T("https://github.com/zhongyang219/MusicPlayer2"));
-    m_simplenotepad_link.SetURL(_T("https://github.com/zhongyang219/SimpleNotePad"));
-    m_openhardwaremonitor_link.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
-    m_tinyxml2_link.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
-    m_musicplayer2_link.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
-    m_simplenotepad_link.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
-    m_mail.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
-    m_acknowledgement.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
-    m_github.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
-    m_gitee.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
-    m_license.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
-
-    //设置版本信息
-    CString version_info;
-    GetDlgItemText(IDC_STATIC_VERSION, version_info);
-    CString str_lite;
-#ifdef WITHOUT_TEMPERATURE
-    str_lite = CCommon::LoadText(_T(" ("), IDS_WITHOUT_TEMPERATURE, _T(")"));
-#endif
-    version_info = CCommon::StringFormat(version_info, { str_lite, VERSION });
-
-#ifdef COMPILE_FOR_WINXP
-    version_info += _T(" (For WinXP)");
-#endif // COMPILE_FOR_WINXP
-
-#ifdef _M_ARM64EC
-    version_info += _T(" (Arm64EC)");
-#elif _M_X64
-    version_info += _T(" (x64)");
-#endif
-
-#ifdef _DEBUG
-    version_info += _T(" (Debug)");
-#endif
-
-    SetDlgItemText(IDC_STATIC_VERSION, version_info);
-
-    //设置最后编译日期
-    CString temp_str;
-    GetDlgItemText(IDC_STATIC_COPYRIGHT, temp_str);
-    CString str_compile_time = CCommon::GetLastCompileTime();
-    temp_str = CCommon::StringFormat(temp_str, { COPYRITE_YEAR, str_compile_time });
-    SetDlgItemText(IDC_STATIC_COPYRIGHT, temp_str);
 
     m_tool_tip.Create(this, TTS_ALWAYSTIP | TTS_NOPREFIX);
-    m_tool_tip.AddTool(&m_mail, CCommon::LoadText(IDS_SEND_EMAIL_TO_ATHOUR, _T("\r\nmailto:zhongyang219@hotmail.com")));
-    //m_tool_tip.AddTool(&m_check_update, _T("到百度网盘链接查看是否有更新\r\nhttp://pan.baidu.com/s/1c1LkPQ4"));
-    m_tool_tip.AddTool(&m_github, CCommon::LoadText(IDS_GOTO_GITHUB, _T("\r\nhttps://github.com/zhongyang219/TrafficMonitor")));
-    m_tool_tip.AddTool(&m_gitee, CCommon::LoadText(IDS_GOTO_GITEE, _T("\r\nhttps://gitee.com/zhongyang219/TrafficMonitor")));
-    m_tool_tip.AddTool(&m_openhardwaremonitor_link, m_openhardwaremonitor_link.GetURL());
-    m_tool_tip.AddTool(&m_tinyxml2_link, m_tinyxml2_link.GetURL());
-    m_tool_tip.AddTool(&m_musicplayer2_link, CCommon::LoadText(IDS_MUSICPLAYER2_DESCRIPTION) + _T("\r\n") + m_musicplayer2_link.GetURL());
-    m_tool_tip.AddTool(&m_simplenotepad_link, CCommon::LoadText(IDS_SIMPLENOTEPAD_DESCRIPTION) + _T("\r\n") + m_simplenotepad_link.GetURL());
-
     m_tool_tip.SetDelayTime(300);   //设置延迟
     m_tool_tip.SetMaxTipWidth(800);
+    for (CLinkStatic* link : { &m_release_link, &m_github, &m_original_link, &m_license, &m_acknowledgement, &m_openhardwaremonitor_link, &m_tinyxml2_link, &m_translator_static })
+    {
+        link->SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
+        if (!link->GetURL().IsEmpty())
+            m_tool_tip.AddTool(link, link->GetURL());
+    }
 
     //设置翻译者信息
     const auto& language_info{ theApp.m_str_table.GetLanguageInfo() };
-    wstring language_tag{ language_info.bcp_47 };
     if (language_info.translator.empty())           //没有翻译者时不显示翻译者信息
     {
         m_translator_static.ShowWindow(SW_HIDE);
@@ -156,18 +132,31 @@ BOOL CAboutDlg::OnInitDialog()
         if (translator_url.find(L'@') != std::wstring::npos && (translator_url.size() < 7 || translator_url.substr(0, 7) != L"mailto:"))
             translator_url = L"mailto:" + translator_url;
         m_translator_static.SetURL(translator_url.c_str());
-        CString str_tool_tip = CCommon::LoadText(IDS_CONTACT_TRANSLATOR);
-        str_tool_tip += _T("\r\n");
-        str_tool_tip += translator_url.c_str();
-        m_tool_tip.AddTool(&m_translator_static, str_tool_tip);
+        m_tool_tip.AddTool(&m_translator_static, CCommon::LoadText(IDS_CONTACT_TRANSLATOR) + _T("\r\n") + translator_url.c_str());
     }
-    m_translator_static.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
 
-    //加载图片
-    m_about_pic.LoadBitmap(IDB_ABOUT_BACKGROUND_HD);
+    LOGFONT font{};
+    GetDlgItem(IDOK)->GetFont()->GetLogFont(&font);
+    font.lfHeight = font.lfHeight * 19 / 10;
+    font.lfWeight = FW_SEMIBOLD;
+    m_title_font.CreateFontIndirect(&font);
+    m_icon = static_cast<HICON>(LoadImage(AfxGetInstanceHandle(), MAKEINTRESOURCE(IDR_MAINFRAME), IMAGE_ICON, theApp.DPI(48), theApp.DPI(48), LR_DEFAULTCOLOR));
 
     return TRUE;  // return TRUE unless you set the focus to a control
                   // 异常: OCX 属性页应返回 FALSE
+}
+
+void CAboutDlg::OnDestroy()
+{
+    if (m_icon != NULL)
+        DestroyIcon(m_icon);
+    m_icon = NULL;
+    CBaseDialog::OnDestroy();
+}
+
+void CAboutDlg::OnBnClickedCheckUpdate()
+{
+    theApp.CheckUpdateInThread(true);
 }
 
 BOOL CAboutDlg::PreTranslateMessage(MSG* pMsg)
@@ -211,66 +200,73 @@ afx_msg LRESULT CAboutDlg::OnLinkClicked(WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
+void CAboutDlg::DrawHeader(CDC& dc, const CRect& rect)
+{
+    const bool dark = DarkMode::IsDark();
+    dc.FillSolidRect(rect, dark ? RGB(38, 44, 54) : RGB(238, 245, 254));
+    const int icon_size = theApp.DPI(48), margin = theApp.DPI(16);
+    if (m_icon != NULL)
+        DrawIconEx(dc.GetSafeHdc(), rect.left + margin, rect.top + (rect.Height() - icon_size) / 2, m_icon, icon_size, icon_size, 0, NULL, DI_NORMAL);
+
+    const CString subtitle = CCommon::LoadText(IDS_ABOUT_CUSTOM_BUILD);
+    dc.SetBkMode(TRANSPARENT);
+    CFont* old_font = dc.SelectObject(&m_title_font);
+    const int title_height = dc.GetTextExtent(APP_NAME).cy;
+    dc.SelectObject(GetDlgItem(IDOK)->GetFont());
+    const int subtitle_height = dc.GetTextExtent(subtitle).cy;
+    const int x = rect.left + margin + icon_size + theApp.DPI(14);
+    const int y = rect.top + (rect.Height() - title_height - subtitle_height) / 2;
+    dc.SetTextColor(dark ? RGB(170, 200, 240) : RGB(0, 84, 153));
+    dc.TextOut(x + 1, y + title_height, subtitle);
+    dc.SelectObject(&m_title_font);
+    dc.SetTextColor(DarkMode::SysColor(COLOR_WINDOWTEXT));
+    dc.TextOut(x, y, APP_NAME);
+    dc.SelectObject(old_font);
+}
+
 void CAboutDlg::OnPaint()
 {
-    CPaintDC dc(this); // device context for painting
-                       // TODO: 在此处添加消息处理程序代码
-                       // 不为绘图消息调用 CBaseDialog::OnPaint()
-    CDrawCommon draw;
-    draw.Create(&dc, this);
-    CRect rc_pic = CalculatePicRect();
-    draw.GetDC()->FillSolidRect(rc_pic, RGB(161, 200, 255));
-    draw.DrawBitmap(m_about_pic, rc_pic.TopLeft(), rc_pic.Size(), CDrawCommon::StretchMode::FIT);
+    CPaintDC dc(this);
+    CRect client;
+    GetClientRect(client);
+    DrawHeader(dc, CRect(0, 0, client.right, TopOf(IDC_STATIC_VERSION) - theApp.DPI(12)));
+
+    // Between this build and what it is based on
+    const COLORREF line = DarkMode::IsDark() ? RGB(60, 60, 60) : RGB(225, 225, 225);
+    const int margin = theApp.DPI(16);
+    dc.FillSolidRect(margin, TopOf(IDC_STATIC_COPYRIGHT) - theApp.DPI(10), client.right - 2 * margin, theApp.DPI(1), line);
 }
 
 
 BOOL CAboutDlg::OnEraseBkgnd(CDC* pDC)
 {
-    // TODO: 在此添加消息处理程序代码和/或调用默认值
-    CRect draw_rect;
-    GetClientRect(draw_rect);
-    pDC->FillSolidRect(draw_rect, DarkMode::SysColor(COLOR_WINDOW));
-
-    //绘制白色背景
-    int white_height;       //白色区域的高度
-    CRect rc_copyright{};
-    ::GetWindowRect(GetDlgItem(IDOK)->GetSafeHwnd(), rc_copyright);
-    ScreenToClient(rc_copyright);
-    white_height = rc_copyright.top - theApp.DPI(6);
-
-    //绘制“确定”按钮上方的分割线
-    CRect rc_line{ draw_rect };
-    rc_line.top = white_height;
-    rc_line.bottom = white_height + theApp.DPI(1);
-    pDC->FillSolidRect(rc_line, RGB(210, 210, 210));
-
-    //绘制灰色背景
-    CRect rc_gray{ rc_line };
-    rc_gray.top = rc_line.bottom;
-    rc_gray.bottom = draw_rect.bottom;
-    pDC->FillSolidRect(rc_gray, DarkMode::SysColor(COLOR_BTNFACE));
-
+    CRect rect;
+    GetClientRect(rect);
+    const int footer = TopOf(IDOK) - theApp.DPI(10);
+    pDC->FillSolidRect(CRect(0, 0, rect.right, footer), DarkMode::SysColor(COLOR_WINDOW));
+    pDC->FillSolidRect(CRect(0, footer, rect.right, rect.bottom), DarkMode::SysColor(COLOR_BTNFACE));
     return TRUE;
-    //return CBaseDialog::OnEraseBkgnd(pDC);
 }
 
 
 HBRUSH CAboutDlg::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
 {
     HBRUSH hbr = CBaseDialog::OnCtlColor(pDC, pWnd, nCtlColor);
-
-    // TODO:  在此更改 DC 的任何特性
-    //去掉static控件的灰色灰色背景
-    UINT ctrl_id = pWnd->GetDlgCtrlID();
-    if (ctrl_id == IDC_STATIC_VERSION || ctrl_id == IDC_STATIC_COPYRIGHT || ctrl_id == IDC_STATIC)
+    if (nCtlColor == CTLCOLOR_STATIC)
     {
-        static HBRUSH hBackBrush{};
-        if (hBackBrush == NULL)
-            hBackBrush = CreateSolidBrush(DarkMode::SysColor(COLOR_WINDOW));
-        pDC->SetBkColor(DarkMode::SysColor(COLOR_WINDOW));
-        return hBackBrush;
+        static CBrush brush(DarkMode::SysColor(COLOR_WINDOW));
+        static COLORREF brush_color = DarkMode::SysColor(COLOR_WINDOW);
+        if (brush_color != DarkMode::SysColor(COLOR_WINDOW))
+        {
+            brush_color = DarkMode::SysColor(COLOR_WINDOW);
+            brush.DeleteObject();
+            brush.CreateSolidBrush(brush_color);
+        }
+        pDC->SetBkColor(brush_color);
+        // Labels are quieter than the values
+        if (pWnd->GetDlgCtrlID() == static_cast<int>(IDC_STATIC) || pWnd->GetDlgCtrlID() == 0xFFFF)
+            pDC->SetTextColor(DarkMode::IsDark() ? RGB(160, 160, 160) : RGB(100, 100, 100));
+        return brush;
     }
-
-    // TODO:  如果默认的不是所需画笔，则返回另一个画笔
     return hbr;
 }

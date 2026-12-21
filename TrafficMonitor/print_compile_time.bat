@@ -1,4 +1,6 @@
-REM 输出当前日期和时间，并保存到compile_time.txt文件中
-del /F /Q compile_time.txt
-echo %date:~0,10% >> compile_time.txt
-echo %time:~0,8% >> compile_time.txt
+@echo off
+REM Line 1: the time of the build in seconds since 1970 (UTC), so the program can show it in local time.
+REM Line 2: the commit, if git is available.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()" > compile_time.txt
+git rev-parse --short HEAD >> compile_time.txt 2>nul
+exit /b 0

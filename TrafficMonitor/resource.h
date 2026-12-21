@@ -364,6 +364,10 @@
 #define IDC_MONTH_LIMIT_STATIC          1233
 #define IDC_SETUP_TEMPERATURE_BUTTON    1234
 #define IDC_SPEED_GRAPH_RANGE_COMBO     1235
+#define IDC_ABOUT_RELEASE_LINK          1236
+#define IDC_ABOUT_ORIGINAL_LINK         1237
+#define IDC_ABOUT_BUILT_STATIC          1238
+#define IDC_ABOUT_UPDATE_BUTTON         1239
 #define ID_32771                        32771
 #define ID_NETWORK_INFO                 32772
 #define ID_32773                        32773
@@ -489,7 +493,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        351
 #define _APS_NEXT_COMMAND_VALUE         33669
-#define _APS_NEXT_CONTROL_VALUE         1236
+#define _APS_NEXT_CONTROL_VALUE         1240
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif
