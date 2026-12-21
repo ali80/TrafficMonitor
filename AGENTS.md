@@ -19,4 +19,9 @@ This fork (ali80/TrafficMonitor) is used only by its owner. Keep work moving: do
 
 ## Owner's installed copy
 - Full x64 edition in `C:\tools\TrafficMonitor` (portable mode: settings and history live in that folder), started at sign-in by the scheduled task `\TrafficMonitor\Autorun for ali`.
-- It holds the single-instance lock. A test build won't start while it runs.
+- It holds the single-instance lock (the Lite edition uses the same one). A test build won't start while it runs.
+- To test next to it, change the mutex name `TrafficMonitor-1419J3XLKL1w8OZc` inside a scratch copy of the Lite exe. Such a copy keeps its settings in `%APPDATA%\TrafficMonitor` when it runs from a temp folder. Set `show_task_bar_wnd = false` there first: two docked taskbar windows draw over each other on the owner's taskbar. Stop the copy when done.
+
+## Tests
+- `tests\run.cmd` builds and runs every `tests\*Tests.cpp` (standard library only, no MFC). It works on the development machine and in CI; a release needs it to pass.
+- Code without MFC (for example `AppNetMonitor.cpp`) can be compiled locally with `cl` too.

@@ -403,6 +403,8 @@ namespace
         else if (name.CompareNoCase(_T("Edit")) == 0)
         {
             theme(window, L"DarkMode_CFD");         // has a dark border, DarkMode_Explorer has a white one
+            for (HWND child = GetWindow(window, GW_CHILD); child != NULL; child = GetWindow(child, GW_HWNDNEXT))
+                ApplyToControl(child);              // CSpinEdit has its arrows inside
         }
         else if (name.CompareNoCase(_T("Static")) == 0)
         {

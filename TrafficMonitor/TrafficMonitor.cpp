@@ -1181,7 +1181,7 @@ bool CTrafficMonitorApp::AcquireSingleInstance(HANDLE hMutex, bool wait_for_exit
         HANDLE hProcess = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
         if (hProcess == NULL)
             continue;
-        //完整版和Lite版的exe文件名相同，但互斥量不同。只结束同一路径的exe，避免误杀其他版本或其他目录中的副本
+        //完整版和Lite版的exe文件名和互斥量都相同。只结束同一路径的exe，避免误杀其他版本或其他目录中的副本
         if (IsSamePath(GetProcessImagePath(hProcess), m_module_path) && GetProcessAgeMs(hProcess) >= STALE_PROCESS_AGE_MS)
         {
             CString log_info;
