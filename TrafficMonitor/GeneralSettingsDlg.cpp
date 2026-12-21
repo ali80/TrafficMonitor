@@ -355,7 +355,7 @@ BOOL CGeneralSettingsDlg::OnInitDialog()
     m_traffic_tip_combo.AddString(_T("GB"));
     m_traffic_tip_combo.SetCurSel(m_data.traffic_tip_unit);
     CheckDlgButton(IDC_MONTH_LIMIT_CHECK, m_data.month_limit_enable);
-    m_month_limit_edit.SetRange(1, 100000);
+    m_month_limit_edit.SetRange(1, 32767);
     m_month_limit_edit.SetValue(m_data.month_limit_gb);
     CheckDlgButton(IDC_MEMORY_USAGE_TIP_CHECK, m_data.memory_usage_tip.enable);
     m_memory_tip_edit.SetRange(1, 100);
@@ -526,7 +526,7 @@ void CGeneralSettingsDlg::OnOK()
     if (m_data.traffic_tip_value < 1) m_data.traffic_tip_value = 1;
     if (m_data.traffic_tip_value > 32767) m_data.traffic_tip_value = 32767;
     m_data.traffic_tip_unit = m_traffic_tip_combo.GetCurSel();
-    m_data.month_limit_gb = (std::min)((std::max)(m_month_limit_edit.GetValue(), 1), 100000);
+    m_data.month_limit_gb = (std::min)((std::max)(m_month_limit_edit.GetValue(), 1), 32767);
 
     auto checkTipValue = [](int& value)
     {

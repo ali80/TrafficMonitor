@@ -233,7 +233,39 @@ namespace
         FrameRect(dc, page, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     }
 
-    enum Kind { KIND_CHECK, KIND_RADIO, KIND_GROUP, KIND_TAB, KIND_LIST };
+    // Disabled labels: Windows draws them with a light outline
+    void PaintLabel(HWND window, HDC dc, CRect rect)
+    {
+        Fill(dc, rect, DIALOG_BACK);
+        SetTextColor(dc, IsWindowEnabled(window) ? TEXT : TEXT_DISABLED);
+        const LONG type = GetWindowLong(window, GWL_STYLE) & SS_TYPEMASK;
+        UINT format = (type == SS_CENTER ? DT_CENTER : type == SS_RIGHT ? DT_RIGHT : DT_LEFT) | DT_WORDBREAK | DT_EXPANDTABS;
+        DrawText(dc, TextOf(window), -1, rect, format | DT_HIDEPREFIX);
+    }
+
+    // The arrows of number fields
+    void PaintSpin(HWND window, HDC dc, CRect rect)
+    {
+        Fill(dc, rect, TAB_BACK);
+        SetDCBrushColor(dc, BORDER);
+        FrameRect(dc, rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        const int middle = rect.Height() / 2;
+        Fill(dc, CRect(rect.left, middle, rect.right, middle + 1), BORDER);
+        SetDCBrushColor(dc, IsWindowEnabled(window) ? TEXT : TEXT_DISABLED);
+        HGDIOBJ old_brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+        HGDIOBJ old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+        const int size = (std::max)(2, rect.Width() / 6), x = rect.CenterPoint().x;
+        for (int direction : { -1, 1 })
+        {
+            const int y = (direction < 0 ? middle / 2 : middle + middle / 2) - direction * size / 2;
+            const POINT arrow[3] = { { x - size, y }, { x + size + 1, y }, { x, y + direction * (size + 1) } };
+            Polygon(dc, arrow, 3);
+        }
+        SelectObject(dc, old_pen);
+        SelectObject(dc, old_brush);
+    }
+
+    enum Kind { KIND_CHECK, KIND_RADIO, KIND_GROUP, KIND_TAB, KIND_LIST, KIND_LABEL, KIND_SPIN };
 
     LRESULT CALLBACK ControlProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR kind)
     {
@@ -258,9 +290,19 @@ namespace
                 PaintBuffered(window, [&](HDC dc, const CRect& rect) { PaintTabs(window, dc, rect); });
                 return 0;
             }
+            if (kind == KIND_SPIN)
+            {
+                PaintBuffered(window, [&](HDC dc, const CRect& rect) { PaintSpin(window, dc, rect); });
+                return 0;
+            }
+            if (kind == KIND_LABEL && !IsWindowEnabled(window))
+            {
+                PaintBuffered(window, [&](HDC dc, const CRect& rect) { PaintLabel(window, dc, rect); });
+                return 0;
+            }
             break;
         case WM_ERASEBKGND:
-            if (kind != KIND_LIST)
+            if (kind != KIND_LIST && kind != KIND_LABEL)
                 return TRUE;
             break;
         case WM_NOTIFY:
@@ -286,7 +328,7 @@ namespace
         case WM_SETFOCUS:
         case WM_KILLFOCUS:
             // The control draws itself for these at once, in its light colors
-            if (kind == KIND_CHECK || kind == KIND_RADIO || kind == KIND_GROUP)
+            if (kind == KIND_CHECK || kind == KIND_RADIO || kind == KIND_GROUP || (kind == KIND_LABEL && !IsWindowEnabled(window)))
             {
                 const bool visible = IsWindowVisible(window) != FALSE;
                 if (visible)
@@ -354,11 +396,47 @@ namespace
         {
             subclass(KIND_TAB);
         }
-        else if (name.CompareNoCase(WC_HEADER) != 0 && name.CompareNoCase(_T("Static")) != 0)
+        else if (name.CompareNoCase(UPDOWN_CLASS) == 0)
+        {
+            subclass(KIND_SPIN);
+        }
+        else if (name.CompareNoCase(_T("Edit")) == 0)
+        {
+            theme(window, L"DarkMode_CFD");         // has a dark border, DarkMode_Explorer has a white one
+        }
+        else if (name.CompareNoCase(_T("Static")) == 0)
+        {
+            const LONG type = GetWindowLong(window, GWL_STYLE) & SS_TYPEMASK;
+            if (type == SS_LEFT || type == SS_CENTER || type == SS_RIGHT)
+                subclass(KIND_LABEL);
+        }
+        else if (name.CompareNoCase(WC_HEADER) != 0)
         {
             theme(window, L"DarkMode_Explorer");
         }
         SendMessage(window, WM_THEMECHANGED, 0, 0);
+    }
+}
+
+void CDarkCheckListBox::DrawItem(LPDRAWITEMSTRUCT item)
+{
+    if (!DarkMode::IsDark())
+    {
+        CCheckListBox::DrawItem(item);
+        return;
+    }
+    // Only the text: the base class has drawn the check box and left it out of the rectangle
+    CRect rect(item->rcItem);
+    const bool selected = (item->itemState & ODS_SELECTED) != 0;
+    Fill(item->hDC, rect, selected ? RGB(0, 84, 153) : FIELD_BACK);
+    if (item->itemID != static_cast<UINT>(-1))
+    {
+        CString text;
+        GetText(item->itemID, text);
+        rect.left += 2;
+        SetBkMode(item->hDC, TRANSPARENT);
+        SetTextColor(item->hDC, (item->itemState & ODS_DISABLED) ? TEXT_DISABLED : TEXT);
+        DrawText(item->hDC, text, -1, rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
 }
 

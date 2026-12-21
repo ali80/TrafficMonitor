@@ -25,3 +25,10 @@ namespace DarkMode
     // For WM_CTLCOLOR*. Returns NULL in light mode
     HBRUSH OnCtlColor(HDC dc, HWND control, UINT ctl_color);
 }
+
+// A check list box that can be dark (MFC draws the items in the light system colors)
+class CDarkCheckListBox : public CCheckListBox
+{
+public:
+    virtual void DrawItem(LPDRAWITEMSTRUCT item);
+};

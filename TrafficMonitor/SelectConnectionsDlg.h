@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "DarkMode.h"
 #include "CommonData.h"
 #include "BaseDialog.h"
 
@@ -20,7 +21,7 @@ public:
 #endif
 
 private:
-    CCheckListBox m_list_ctrl;
+    CDarkCheckListBox m_list_ctrl;
     std::vector<std::wstring> m_all_connection_names;
     StringSet m_connections_hide;
 
