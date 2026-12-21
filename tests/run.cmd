@@ -20,8 +20,8 @@ for %%f in (*Tests.cpp) do (
         type "%OUT%\%%~nf.log"
         set FAILED=1
     ) else (
-        "%OUT%\%%~nf.exe"
-        if errorlevel 1 set FAILED=1
+        rem Not "if errorlevel 1": a crash gives a negative exit code
+        "%OUT%\%%~nf.exe" || set FAILED=1
     )
 )
 exit /b %FAILED%
