@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "DarkMode.h"
 #include "afxwin.h"
 #include"StaticEx.h"
 #include "PictureStatic.h"
@@ -32,7 +33,7 @@ protected:
 
 protected:
     //控件变量
-    CListBox m_skin_list_box;   //选择皮肤列表
+    CDarkListBox m_skin_list_box;   //选择皮肤列表
     CLinkStatic m_skin_course;	//“皮肤制作教程”超链接
     CLinkStatic m_skin_download;	//“更多皮肤下载”超链接
     CLinkStatic m_open_skin_dir_lnk;

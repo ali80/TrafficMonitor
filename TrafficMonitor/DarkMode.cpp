@@ -418,6 +418,25 @@ namespace
     }
 }
 
+void CDarkListBox::DrawItem(LPDRAWITEMSTRUCT item)
+{
+    CRect rect(item->rcItem);
+    const bool selected = (item->itemState & ODS_SELECTED) != 0;
+    const bool dark = DarkMode::IsDark();
+    Fill(item->hDC, rect, selected ? (dark ? RGB(0, 84, 153) : ::GetSysColor(COLOR_HIGHLIGHT)) : DarkMode::SysColor(COLOR_WINDOW));
+    if (item->itemID != static_cast<UINT>(-1))
+    {
+        CString text;
+        GetText(item->itemID, text);
+        rect.left += 3;
+        SetBkMode(item->hDC, TRANSPARENT);
+        SetTextColor(item->hDC, selected ? (dark ? TEXT : ::GetSysColor(COLOR_HIGHLIGHTTEXT)) : DarkMode::SysColor(COLOR_WINDOWTEXT));
+        DrawText(item->hDC, text, -1, rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+    if (item->itemState & ODS_FOCUS && !(item->itemState & ODS_NOFOCUSRECT))
+        DrawFocusRect(item->hDC, &item->rcItem);
+}
+
 void CDarkCheckListBox::DrawItem(LPDRAWITEMSTRUCT item)
 {
     if (!DarkMode::IsDark())

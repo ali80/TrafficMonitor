@@ -26,6 +26,14 @@ namespace DarkMode
     HBRUSH OnCtlColor(HDC dc, HWND control, UINT ctl_color);
 }
 
+// A list box that can be dark. Needs the styles LBS_OWNERDRAWFIXED and LBS_HASSTRINGS: the dark theme of Windows makes
+// the selected item white with white text
+class CDarkListBox : public CListBox
+{
+public:
+    virtual void DrawItem(LPDRAWITEMSTRUCT item);
+};
+
 // A check list box that can be dark (MFC draws the items in the light system colors)
 class CDarkCheckListBox : public CCheckListBox
 {

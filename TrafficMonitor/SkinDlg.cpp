@@ -120,6 +120,7 @@ BOOL CSkinDlg::OnInitDialog()
     SetIcon(theApp.GetMenuIcon(IDI_SKIN), FALSE);		// 设置小图标
     //初始化选择框
     m_skin_list_box.SetItemHeight(0, DPI(18));
+    m_skin_list_box.SetItemHeight(0, theApp.DPI(18));
     for (const auto& skin_name : CSkinManager::Instance().GetSkinNames())
     {
         m_skin_list_box.AddString(skin_name.c_str());
