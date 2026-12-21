@@ -26,11 +26,18 @@ public:
 
 protected:
     enum Column { COL_NAME, COL_DOWN, COL_UP, COL_TODAY, COL_PATH, COL_MAX };
+    // What the totals are about
+    enum Period { PERIOD_TODAY, PERIOD_7_DAYS, PERIOD_THIS_MONTH, PERIOD_30_DAYS, PERIOD_ALL, PERIOD_MAX };
 
     CListCtrl m_list;
     CImageList m_icons;
     std::map<std::wstring, int> m_icon_index;   // executable path -> image index
-    std::vector<CAppNetMonitor::AppInfo> m_apps;    // in the order of the rows
+    CComboBox m_period_combo;
+    std::vector<CAppNetMonitor::AppInfo> m_apps;    // in the order of the rows; today_down/today_up are for the selected period
+    std::vector<CAppNetMonitor::AppInfo> m_history; // the part of the selected period before today
+    int m_history_date{};       // the day on which m_history was read (yyyymmdd; 0: read it again)
+    CString m_search;           // lower case
+    CString m_total_text;
     int m_sort_column{ COL_DOWN };
     bool m_sort_desc{ true };
     ULONGLONG m_last_sort_tick{};
@@ -40,6 +47,9 @@ protected:
     // the mouse is over the list); in between they keep their places and new programs are added at the end.
     void RefreshData(bool resort = false);
     void SortApps(std::vector<CAppNetMonitor::AppInfo>& apps) const;
+    // The programs for the selected period that match the search and the "hide idle" option; also updates the total line
+    std::vector<CAppNetMonitor::AppInfo> GetVisibleApps();
+    static CString GetPeriodName(int period);
     bool IsMouseOverList() const;
     void UpdateSortArrow();
     void UpdateStatus();
@@ -60,4 +70,8 @@ public:
     afx_msg void OnNMDblclkList(NMHDR* pNMHDR, LRESULT* pResult);
     afx_msg void OnBnClickedEnableCheck();
     afx_msg void OnBnClickedTooltipCheck();
+    afx_msg void OnBnClickedProxyCheck();
+    afx_msg void OnBnClickedHideIdleCheck();
+    afx_msg void OnEnChangeSearchEdit();
+    afx_msg void OnCbnSelchangePeriodCombo();
 };

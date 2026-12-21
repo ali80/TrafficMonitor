@@ -201,6 +201,10 @@ struct MainConfigData
 
     bool m_app_net_enable{ true };              // monitor the network usage of each program (needs administrator rights)
     bool m_app_net_show_in_tooltip{ true };     // show the programs using the network most in the mouse tooltips
+    bool m_app_net_credit_proxies{ true };      // show the traffic of local proxy programs as traffic of the programs using them
+    wstring m_app_net_proxy_programs;           // more proxy programs, "abc.exe;def.exe" (only in the ini file)
+    bool m_app_net_hide_idle{ false };          // "App Network Usage" dialog: hide the programs without traffic right now
+    int m_app_net_period{ 0 };                  // "App Network Usage" dialog: CAppNetUsageDlg::Period
 
     wstring m_skin_name;            //选择的皮肤的名称
 

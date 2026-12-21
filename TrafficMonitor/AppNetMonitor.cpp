@@ -5,7 +5,10 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
 #include <evntrace.h>
 #include <evntcons.h>
 #include <tlhelp32.h>
@@ -19,9 +22,13 @@
 #include <unordered_map>
 #include <map>
 #include <algorithm>
+#include <set>
 #include "AppNetMonitor.h"
+#include "ProxyAttribution.h"
 
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "iphlpapi.lib")
+#pragma comment(lib, "ws2_32.lib")
 
 namespace
 {
@@ -36,6 +43,18 @@ namespace
     const ULONGLONG SAVE_INTERVAL_MS = 5 * 60 * 1000;   // the totals of today are saved every 5 minutes
     const ULONGLONG PID_KEEP_MS = 10 * 1000;            // an exited process is forgotten 10 s after its last event
     const DWORD STOP_WAIT_MS = 3000;
+    const ULONGLONG LISTENERS_KEEP_MS = 5 * 1000;       // how long the list of listening ports is used
+    const int HISTORY_DAYS = 400;                       // how long the totals of earlier days are kept
+
+    // Programs that relay the traffic of other programs on this computer (lower case)
+    const wchar_t* const PROXY_PROGRAMS[] = {
+        L"xray.exe", L"v2ray.exe", L"wv2ray.exe", L"v2rayn.exe", L"sing-box.exe", L"sing-box-client.exe", L"proxifier.exe",
+        L"clash.exe", L"clash-win64.exe", L"clash-verge.exe", L"clash-meta.exe", L"mihomo.exe", L"verge-mihomo.exe",
+        L"verge-mihomo-alpha.exe", L"mihomo-party.exe", L"hiddify.exe", L"hiddifycli.exe", L"nekobox_core.exe", L"nekoray_core.exe",
+        L"shadowsocks.exe", L"ss-local.exe", L"sslocal.exe", L"trojan.exe", L"trojan-go.exe", L"hysteria.exe", L"naive.exe",
+        L"tuic-client.exe", L"gost.exe", L"3proxy.exe", L"privoxy.exe", L"tor.exe", L"psiphon-tunnel-core.exe", L"lantern.exe",
+        L"warp-svc.exe", L"proxycap.exe", L"pcapsvc.exe", L"sockscap64.exe", L"cntlm.exe", L"squid.exe",
+    };
 
     // Session properties with room for the session name after the struct, as StartTrace/ControlTrace want it
     struct SessionProperties
@@ -86,6 +105,51 @@ namespace
         return elevated;
     }
 
+    // yyyymmdd of the day that was the given number of days ago
+    int DateBefore(int days)
+    {
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        st.wHour = 12;      // so that daylight saving time does not matter
+        FILETIME ft{};
+        SystemTimeToFileTime(&st, &ft);
+        ULARGE_INTEGER value{};
+        value.LowPart = ft.dwLowDateTime;
+        value.HighPart = ft.dwHighDateTime;
+        value.QuadPart -= 864000000000ULL * days;
+        ft.dwLowDateTime = value.LowPart;
+        ft.dwHighDateTime = value.HighPart;
+        FileTimeToSystemTime(&ft, &st);
+        return st.wYear * 10000 + st.wMonth * 100 + st.wDay;
+    }
+
+    std::vector<std::wstring> SplitFields(std::wstring str, wchar_t separator)
+    {
+        while (!str.empty() && (str.back() == L'\n' || str.back() == L'\r'))
+            str.pop_back();
+        std::vector<std::wstring> fields;
+        size_t start = 0;
+        while (true)
+        {
+            size_t pos = str.find(separator, start);
+            fields.push_back(str.substr(start, pos == std::wstring::npos ? std::wstring::npos : pos - start));
+            if (pos == std::wstring::npos)
+                return fields;
+            start = pos + 1;
+        }
+    }
+
+    bool IsLoopback(const unsigned char* address, bool ipv6)
+    {
+        // Network byte order: first octet first
+        if (!ipv6)
+            return address[0] == 127;
+        static const unsigned char loopback6[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+        static const unsigned char mapped4[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
+        return std::memcmp(address, loopback6, 16) == 0
+            || (std::memcmp(address, mapped4, 12) == 0 && address[12] == 127);      // ::ffff:127.x.x.x
+    }
+
     void GetToday(int& year, int& month, int& day)
     {
         SYSTEMTIME st{};
@@ -121,6 +185,14 @@ struct CAppNetMonitor::Impl
         HANDLE process{};       // kept open so that the PID cannot be reused while it is in this table
         std::wstring app_key;
         ULONGLONG last_seen{};
+        bool is_proxy{};
+    };
+
+    struct HistoryApp
+    {
+        std::wstring key;
+        std::wstring name;
+        std::wstring path;
     };
 
     // ---- control (Start/Stop and the ETW thread) ----
@@ -136,6 +208,8 @@ struct CAppNetMonitor::Impl
     // ---- written by the ETW callback, read by Update ----
     std::mutex pending_mutex;
     std::unordered_map<DWORD, Bytes> pending;     // PID -> bytes since the last Update
+    ProxyAttribution::Loopback pending_loopback;    // the same for loopback connections
+    std::atomic<bool> credit_proxies{ true };
 
     // ---- the list for the UI ----
     // Has its own lock, only held while the list is copied. Update holds data_mutex while it asks the service manager
@@ -155,6 +229,18 @@ struct CAppNetMonitor::Impl
     ULONGLONG last_save{};
 
     std::unordered_map<DWORD, PidEntry> pids;       // only used by Update
+    ProxyAttribution proxies;
+    std::set<std::wstring> proxy_programs{ std::begin(PROXY_PROGRAMS), std::end(PROXY_PROGRAMS) };     // lower case
+    std::map<unsigned short, std::set<DWORD>> listeners;    // TCP port -> processes accepting connections on it
+    ULONGLONG listeners_time{};
+
+    // ---- totals of earlier days ----
+    // Only changed while data_mutex is held as well, so with data_mutex they can be read without history_mutex
+    mutable std::mutex history_mutex;
+    std::vector<HistoryApp> history_apps;
+    std::map<std::wstring, size_t> history_index;           // key -> index in history_apps
+    std::map<int, std::map<size_t, Bytes>> history;         // yyyymmdd -> index in history_apps -> bytes
+    std::wstring history_file_path;
 
     // ETW thread
     static DWORD WINAPI ThreadProc(LPVOID param);
@@ -165,6 +251,11 @@ struct CAppNetMonitor::Impl
     // Update helpers
     std::wstring ResolvePid(DWORD pid, ULONGLONG now, std::map<DWORD, std::wstring>* services, bool& services_loaded);
     static void LoadServiceNames(std::map<DWORD, std::wstring>& services);
+    DWORD FindServer(const ProxyAttribution::FlowKey& flow, DWORD pid1, DWORD pid2, ULONGLONG now);
+    void AddHistoryLocked(int date, const HistoryApp& app, const Bytes& bytes);     // needs history_mutex too
+    void ArchiveDayLocked(int date, const std::map<std::wstring, App>& day);
+    void LoadHistoryLocked();
+    void SaveHistoryLocked();
     void CheckDateLocked();
     void LoadTodayLocked();
     void SaveTodayLocked();
@@ -221,22 +312,23 @@ VOID WINAPI CAppNetMonitor::Impl::OnEvent(PEVENT_RECORD record)
     if (size == 0)
         return;
 
-    // Loopback traffic never reaches a network adapter: leave it out
+    // Loopback traffic never reaches a network adapter: it is only used to find the programs behind a proxy
+    Impl* impl = static_cast<Impl*>(record->UserContext);
     const unsigned char* daddr = data + 8;
     const unsigned char* saddr = data + 8 + addr_size;
-    if (ipv6)
+    if (IsLoopback(daddr, ipv6) || IsLoopback(saddr, ipv6))
     {
-        static const unsigned char loopback6[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
-        if (std::memcmp(daddr, loopback6, 16) == 0 || std::memcmp(saddr, loopback6, 16) == 0)
+        const size_t ports = 8 + 2 * addr_size;     // the addresses are followed by the two ports, big endian
+        if (!impl->credit_proxies || record->UserDataLength < ports + 4)
             return;
-    }
-    else
-    {
-        if (daddr[0] == 127 || saddr[0] == 127)     // network byte order: first octet first
-            return;
+        const unsigned short port1 = static_cast<unsigned short>((data[ports] << 8) | data[ports + 1]);
+        const unsigned short port2 = static_cast<unsigned short>((data[ports + 2] << 8) | data[ports + 3]);
+        const bool udp = (record->EventHeader.EventDescriptor.Id >= 42);
+        std::lock_guard<std::mutex> lock(impl->pending_mutex);
+        ProxyAttribution::Add(impl->pending_loopback, ProxyAttribution::FlowKey(port1, port2, udp), pid, send, size);
+        return;
     }
 
-    Impl* impl = static_cast<Impl*>(record->UserContext);
     std::lock_guard<std::mutex> lock(impl->pending_mutex);
     Bytes& bytes = impl->pending[pid];
     if (send)
@@ -348,15 +440,29 @@ void CAppNetMonitor::Impl::RunSession()
     }
 }
 
-void CAppNetMonitor::Start(const std::wstring& today_file_path)
+void CAppNetMonitor::SetProxyOptions(bool credit, const std::wstring& more_programs)
+{
+    Impl* impl = GetImpl();
+    impl->credit_proxies = credit;
+    std::lock_guard<std::mutex> lock(impl->data_mutex);
+    for (const auto& name : SplitFields(ToLower(more_programs), L';'))
+    {
+        if (!name.empty())
+            impl->proxy_programs.insert(name);
+    }
+}
+
+void CAppNetMonitor::Start(const std::wstring& today_file_path, const std::wstring& history_file_path)
 {
     Impl* impl = GetImpl();
     {
         std::lock_guard<std::mutex> lock(impl->data_mutex);
         impl->today_file_path = today_file_path;
+        impl->history_file_path = history_file_path;
         if (!impl->today_loaded)
         {
             impl->today_loaded = true;
+            impl->LoadHistoryLocked();
             impl->LoadTodayLocked();
         }
     }
@@ -415,8 +521,10 @@ void CAppNetMonitor::Stop()
     {
         std::lock_guard<std::mutex> lock(impl->pending_mutex);
         impl->pending.clear();
+        impl->pending_loopback.clear();
     }
     std::lock_guard<std::mutex> lock(impl->data_mutex);
+    impl->proxies.Clear();
     for (auto& pid : impl->pids)
     {
         if (pid.second.process != nullptr)
@@ -594,8 +702,55 @@ std::wstring CAppNetMonitor::Impl::ResolvePid(DWORD pid, ULONGLONG now, std::map
 
     // Without a process handle the PID could be reused by another program; such entries are dropped quickly
     entry.app_key = key;
+    entry.is_proxy = (proxy_programs.count(ToLower(name)) != 0);
     pids[pid] = entry;
     return key;
+}
+
+// Which of the two processes accepts connections on one of the ports of a loopback connection (0: unknown)
+DWORD CAppNetMonitor::Impl::FindServer(const ProxyAttribution::FlowKey& flow, DWORD pid1, DWORD pid2, ULONGLONG now)
+{
+    if (flow.udp)
+        return 0;
+    if (listeners_time == 0 || now - listeners_time > LISTENERS_KEEP_MS)
+    {
+        listeners_time = now;
+        listeners.clear();
+        std::vector<BYTE> buffer;
+        auto read_table = [&](ULONG family) -> const BYTE*
+        {
+            DWORD size = static_cast<DWORD>(buffer.size());
+            DWORD result = ERROR_INSUFFICIENT_BUFFER;
+            for (int i = 0; i < 4 && result == ERROR_INSUFFICIENT_BUFFER; i++)
+            {
+                result = GetExtendedTcpTable(buffer.empty() ? nullptr : buffer.data(), &size, FALSE, family, TCP_TABLE_OWNER_PID_LISTENER, 0);
+                if (result == ERROR_INSUFFICIENT_BUFFER)
+                    buffer.resize(size + 1024);
+                size = static_cast<DWORD>(buffer.size());
+            }
+            return result == NO_ERROR && !buffer.empty() ? buffer.data() : nullptr;
+        };
+        if (auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(read_table(AF_INET)))
+        {
+            for (DWORD i = 0; i < table->dwNumEntries; i++)
+                listeners[ntohs(static_cast<u_short>(table->table[i].dwLocalPort))].insert(table->table[i].dwOwningPid);
+        }
+        if (auto* table = reinterpret_cast<const MIB_TCP6TABLE_OWNER_PID*>(read_table(AF_INET6)))
+        {
+            for (DWORD i = 0; i < table->dwNumEntries; i++)
+                listeners[ntohs(static_cast<u_short>(table->table[i].dwLocalPort))].insert(table->table[i].dwOwningPid);
+        }
+    }
+    bool server1{}, server2{};
+    for (unsigned short port : { flow.port_low, flow.port_high })
+    {
+        auto found = listeners.find(port);
+        if (found == listeners.end())
+            continue;
+        server1 = server1 || found->second.count(pid1) != 0;
+        server2 = server2 || found->second.count(pid2) != 0;
+    }
+    return server1 == server2 ? 0 : (server1 ? pid1 : pid2);
 }
 
 void CAppNetMonitor::Update()
@@ -622,9 +777,11 @@ void CAppNetMonitor::Update()
     }
 
     std::unordered_map<DWORD, Impl::Bytes> pending;
+    ProxyAttribution::Loopback loopback;
     {
         std::lock_guard<std::mutex> pending_lock(impl->pending_mutex);
         pending.swap(impl->pending);
+        loopback.swap(impl->pending_loopback);
     }
 
     for (auto& app : impl->apps)
@@ -632,6 +789,34 @@ void CAppNetMonitor::Update()
 
     std::map<DWORD, std::wstring> services;
     bool services_loaded = false;
+
+    // Credit the traffic of local proxy programs to the programs that use them
+    if (impl->credit_proxies)
+    {
+        auto is_proxy = [&](ProxyAttribution::Pid pid)
+        {
+            impl->ResolvePid(pid, now, &services, services_loaded);
+            return impl->pids[pid].is_proxy;
+        };
+        auto server_of = [&](const ProxyAttribution::FlowKey& flow, ProxyAttribution::Pid pid1, ProxyAttribution::Pid pid2)
+        {
+            return static_cast<ProxyAttribution::Pid>(impl->FindServer(flow, pid1, pid2, now));
+        };
+        ProxyAttribution::PidBytes network;
+        for (const auto& item : pending)
+            network[item.first] = { item.second.down, item.second.up };
+        pending.clear();
+        for (const auto& item : impl->proxies.Tick(network, loopback, is_proxy, server_of))
+        {
+            if (!item.second.Empty())
+                pending[item.first] = { item.second.down, item.second.up };
+        }
+    }
+    else
+    {
+        impl->proxies.Clear();
+    }
+
     for (const auto& item : pending)
     {
         std::wstring key = impl->ResolvePid(item.first, now, &services, services_loaded);
@@ -705,6 +890,8 @@ void CAppNetMonitor::Impl::CheckDateLocked()
     if (year == today_year && month == today_month && day == today_day)
         return;
     bool had_date = (today_year != 0);
+    if (had_date)
+        ArchiveDayLocked(today_year * 10000 + today_month * 100 + today_day, apps);
     today_year = year;
     today_month = month;
     today_day = day;
@@ -727,8 +914,113 @@ void CAppNetMonitor::Impl::CheckDateLocked()
                 ++it;
             }
         }
+        // Right away, so that the finished day is not read from this file and added to the history again
         today_dirty = true;
+        SaveTodayLocked();
     }
+}
+
+void CAppNetMonitor::Impl::AddHistoryLocked(int date, const HistoryApp& app, const Bytes& bytes)
+{
+    auto index = history_index.find(app.key);
+    if (index == history_index.end())
+    {
+        index = history_index.emplace(app.key, history_apps.size()).first;
+        history_apps.push_back(app);
+    }
+    Bytes& total = history[date][index->second];
+    total.down += bytes.down;
+    total.up += bytes.up;
+}
+
+void CAppNetMonitor::Impl::ArchiveDayLocked(int date, const std::map<std::wstring, App>& day)
+{
+    {
+        std::lock_guard<std::mutex> lock(history_mutex);
+        for (const auto& item : day)
+        {
+            if (item.second.today.down != 0 || item.second.today.up != 0)
+                AddHistoryLocked(date, HistoryApp{ item.first, item.second.name, item.second.path }, item.second.today);
+        }
+        history.erase(history.begin(), history.lower_bound(DateBefore(HISTORY_DAYS)));
+    }
+    SaveHistoryLocked();
+}
+
+std::vector<CAppNetMonitor::AppInfo> CAppNetMonitor::GetHistory(int from_date) const
+{
+    Impl* impl = GetImpl();
+    std::vector<AppInfo> list;
+    std::lock_guard<std::mutex> lock(impl->history_mutex);
+    std::map<size_t, Impl::Bytes> totals;
+    for (auto day = impl->history.lower_bound(from_date); day != impl->history.end(); ++day)
+    {
+        for (const auto& item : day->second)
+        {
+            totals[item.first].down += item.second.down;
+            totals[item.first].up += item.second.up;
+        }
+    }
+    list.reserve(totals.size());
+    for (const auto& item : totals)
+    {
+        AppInfo info;
+        info.key = impl->history_apps[item.first].key;
+        info.name = impl->history_apps[item.first].name;
+        info.path = impl->history_apps[item.first].path;
+        info.today_down = item.second.down;
+        info.today_up = item.second.up;
+        list.push_back(std::move(info));
+    }
+    return list;
+}
+
+// File format (UTF-8), one line per day and program:
+// <yyyymmdd>\t<download bytes>\t<upload bytes>\t<key>\t<name>\t<path>
+void CAppNetMonitor::Impl::LoadHistoryLocked()
+{
+    FILE* file = nullptr;
+    if (history_file_path.empty() || _wfopen_s(&file, history_file_path.c_str(), L"rt, ccs=UTF-8") != 0 || file == nullptr)
+        return;
+    std::lock_guard<std::mutex> lock(history_mutex);
+    wchar_t line[4096];
+    while (fgetws(line, ARRAYSIZE(line), file) != nullptr)
+    {
+        const auto fields = SplitFields(line, L'\t');
+        if (fields.size() < 6 || fields[3].empty())
+            continue;
+        const int date = _wtoi(fields[0].c_str());
+        if (date < 20000101 || date > 99991231)
+            continue;
+        AddHistoryLocked(date, HistoryApp{ fields[3], fields[4], fields[5] },
+            Bytes{ _wcstoui64(fields[1].c_str(), nullptr, 10), _wcstoui64(fields[2].c_str(), nullptr, 10) });
+    }
+    fclose(file);
+}
+
+void CAppNetMonitor::Impl::SaveHistoryLocked()
+{
+    if (history_file_path.empty())
+        return;
+    const std::wstring temp_path = history_file_path + L".tmp";
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, temp_path.c_str(), L"wt, ccs=UTF-8") != 0 || file == nullptr)
+        return;
+    bool ok = true;
+    for (const auto& day : history)
+    {
+        for (const auto& item : day.second)
+        {
+            const HistoryApp& app = history_apps[item.first];
+            if (fwprintf(file, L"%d\t%llu\t%llu\t%s\t%s\t%s\n", day.first, item.second.down, item.second.up,
+                app.key.c_str(), app.name.c_str(), app.path.c_str()) < 0)
+                ok = false;
+        }
+    }
+    if (fclose(file) != 0)
+        ok = false;
+    if (!ok || !MoveFileExW(temp_path.c_str(), history_file_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        DeleteFileW(temp_path.c_str());
 }
 
 void CAppNetMonitor::Impl::BuildSnapshotLocked()
@@ -782,31 +1074,21 @@ void CAppNetMonitor::Impl::LoadTodayLocked()
     today_day = day;
 
     wchar_t line[4096];
-    bool same_day = false;
+    int file_date = 0;
     if (fgetws(line, ARRAYSIZE(line), file) != nullptr)
     {
         int y{}, m{}, d{};
         if (swscanf_s(line, L"date=%d-%d-%d", &y, &m, &d) == 3)
-            same_day = (y == year && m == month && d == day);
+            file_date = y * 10000 + m * 100 + d;
     }
-    while (same_day && fgetws(line, ARRAYSIZE(line), file) != nullptr)
+    const int today = year * 10000 + month * 100 + day;
+    std::map<std::wstring, App> loaded;
+    while (file_date != 0 && fgetws(line, ARRAYSIZE(line), file) != nullptr)
     {
-        std::wstring str(line);
-        while (!str.empty() && (str.back() == L'\n' || str.back() == L'\r'))
-            str.pop_back();
-        std::vector<std::wstring> fields;
-        size_t start = 0;
-        while (true)
-        {
-            size_t tab = str.find(L'\t', start);
-            fields.push_back(str.substr(start, tab == std::wstring::npos ? std::wstring::npos : tab - start));
-            if (tab == std::wstring::npos)
-                break;
-            start = tab + 1;
-        }
+        const auto fields = SplitFields(line, L'\t');
         if (fields.size() < 5 || fields[2].empty())
             continue;
-        App& app = apps[fields[2]];
+        App& app = loaded[fields[2]];
         app.today.down += _wcstoui64(fields[0].c_str(), nullptr, 10);
         app.today.up += _wcstoui64(fields[1].c_str(), nullptr, 10);
         if (app.name.empty())
@@ -815,6 +1097,15 @@ void CAppNetMonitor::Impl::LoadTodayLocked()
             app.path = fields[4];
     }
     fclose(file);
+    if (file_date == today)
+    {
+        apps = std::move(loaded);
+    }
+    else if (file_date != 0 && file_date < today && history.count(file_date) == 0)
+    {
+        // The day this file is about ended while the program was not running
+        ArchiveDayLocked(file_date, loaded);
+    }
     BuildSnapshotLocked();
 }
 

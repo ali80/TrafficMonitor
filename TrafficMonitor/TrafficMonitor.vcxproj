@@ -866,6 +866,8 @@
     <ClInclude Include="AppUpdater.h" />
     <ClInclude Include="NetInterfaceHelper.h" />
     <ClInclude Include="AppNetMonitor.h" />
+    <ClInclude Include="ProxyAttribution.h" />
+    <ClInclude Include="RecoveryPolicy.h" />
     <ClInclude Include="AppNetUsageDlg.h" />
     <ClInclude Include="SteadyToolTipCtrl.h" />
     <ClInclude Include="UpdateHelper.h" />

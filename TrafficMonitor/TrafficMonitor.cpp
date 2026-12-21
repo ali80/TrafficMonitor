@@ -109,6 +109,10 @@ void CTrafficMonitorApp::LoadConfig()
     m_cfg_data.m_select_all = ini.GetBool(_T("connection"), _T("select_all"), false);
     m_cfg_data.m_app_net_enable = ini.GetBool(L"app_network_usage", L"enable", true);
     m_cfg_data.m_app_net_show_in_tooltip = ini.GetBool(L"app_network_usage", L"show_in_tooltip", true);
+    m_cfg_data.m_app_net_credit_proxies = ini.GetBool(L"app_network_usage", L"credit_proxies", true);
+    m_cfg_data.m_app_net_proxy_programs = ini.GetString(L"app_network_usage", L"proxy_programs", L"");
+    m_cfg_data.m_app_net_hide_idle = ini.GetBool(L"app_network_usage", L"hide_idle", false);
+    m_cfg_data.m_app_net_period = ini.GetInt(L"app_network_usage", L"period", 0);
     m_cfg_data.m_hide_main_window = ini.GetBool(_T("config"), _T("hide_main_window"), false);
     m_cfg_data.m_connection_name = CCommon::UnicodeToStr(ini.GetString(L"connection", L"connection_name", L"").c_str());
     m_cfg_data.m_skin_name = ini.GetString(_T("config"), _T("skin_selected"), _T(""));
@@ -327,6 +331,10 @@ void CTrafficMonitorApp::SaveConfig()
     ini.WriteBool(L"connection", L"select_all", m_cfg_data.m_select_all);
     ini.WriteBool(L"app_network_usage", L"enable", m_cfg_data.m_app_net_enable);
     ini.WriteBool(L"app_network_usage", L"show_in_tooltip", m_cfg_data.m_app_net_show_in_tooltip);
+    ini.WriteBool(L"app_network_usage", L"credit_proxies", m_cfg_data.m_app_net_credit_proxies);
+    ini.WriteString(L"app_network_usage", L"proxy_programs", m_cfg_data.m_app_net_proxy_programs);
+    ini.WriteBool(L"app_network_usage", L"hide_idle", m_cfg_data.m_app_net_hide_idle);
+    ini.WriteInt(L"app_network_usage", L"period", m_cfg_data.m_app_net_period);
     //ini.SaveMainWndColors(L"config", L"text_color", m_main_wnd_data.text_colors);
     //ini.WriteBool(_T("config"), _T("specify_each_item_color"), m_main_wnd_data.specify_each_item_color);
     ini.WriteInt(L"config", L"hide_main_window", m_cfg_data.m_hide_main_window);

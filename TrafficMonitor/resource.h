@@ -353,6 +353,11 @@
 #define IDC_APP_NET_ENABLE_CHECK        1223
 #define IDC_APP_NET_TOOLTIP_CHECK       1224
 #define IDC_APP_NET_STATUS_STATIC       1225
+#define IDC_APP_NET_PROXY_CHECK         1226
+#define IDC_APP_NET_SEARCH_EDIT         1227
+#define IDC_APP_NET_PERIOD_COMBO        1228
+#define IDC_APP_NET_HIDE_IDLE_CHECK     1229
+#define IDC_APP_NET_TOTAL_STATIC        1230
 #define ID_32771                        32771
 #define ID_NETWORK_INFO                 32772
 #define ID_32773                        32773
@@ -477,7 +482,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        350
 #define _APS_NEXT_COMMAND_VALUE         33668
-#define _APS_NEXT_CONTROL_VALUE         1226
+#define _APS_NEXT_CONTROL_VALUE         1231
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

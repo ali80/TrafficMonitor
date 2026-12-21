@@ -11,7 +11,9 @@
 // - Traffic is grouped by program (executable path). Programs running as Windows services inside svchost.exe
 //   are shown with the names of their services.
 // - Sizes are TCP/UDP payload bytes (no IP/TCP headers), so the totals are a little lower than the adapter
-//   counters. Loopback traffic (127.0.0.0/8, ::1) is ignored.
+//   counters. Loopback traffic (127.0.0.0/8, ::1) is not counted by itself, but it shows which programs are behind
+//   a local proxy program, so that the proxy's traffic can be credited to them (see ProxyAttribution.h).
+// - At the end of a day its totals are added to a history file next to the file with today's totals.
 //
 // Built without the MFC precompiled header (see AppNetMonitor.cpp), so this header only uses the standard library.
 class CAppNetMonitor
@@ -45,7 +47,11 @@ public:
     static CAppNetMonitor& Instance();
 
     // Starts monitoring in the background. today_file_path: where the totals of today are kept between runs.
-    void Start(const std::wstring& today_file_path);
+    // history_file_path: where the totals of earlier days are kept.
+    void Start(const std::wstring& today_file_path, const std::wstring& history_file_path);
+    // credit: whether to show the traffic of local proxy programs as traffic of the programs that use them.
+    // more_programs: names of proxy programs that are not known here ("abc.exe;def.exe")
+    void SetProxyOptions(bool credit, const std::wstring& more_programs);
     // Stops the ETW session and its thread, and saves the totals of today.
     void Stop();
     // Call about once a second (from the monitor thread): computes the speeds and the totals of today.
@@ -60,6 +66,10 @@ public:
 
     // All programs seen today, sorted by average speed (download + upload), then by today's total.
     std::vector<AppInfo> GetApps() const;
+
+    // The totals of the finished days since from_date (yyyymmdd; 0: all that is kept), without today.
+    // They are in today_down/today_up; there are no speeds.
+    std::vector<AppInfo> GetHistory(int from_date) const;
 
 private:
     CAppNetMonitor() = default;
