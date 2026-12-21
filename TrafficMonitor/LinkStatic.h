@@ -6,6 +6,7 @@
 否则，点击控件后打开超链接
 */
 #pragma once
+#include "DarkMode.h"
 
 #define WM_LINK_CLICKED (WM_USER + 1002)
 
@@ -28,7 +29,7 @@ protected:
 	bool m_link_is_url{ true };		//如果为true，点击后打开超链接，否则向父窗口发送一个点击消息
 	bool m_bHot{ false };			//当鼠标指向超链接时，则为true
 	CString m_strURL;				//超链接字符串
-    COLORREF m_back_color{ GetSysColor(COLOR_BTNFACE) };
+    COLORREF m_back_color{ DarkMode::SysColor(COLOR_BTNFACE) };
     CFont m_hover_font;
     bool IsLinkValid() const;
 

@@ -199,6 +199,9 @@ public:
 
     bool IsMenuOpen() const { return m_menu_popuped; }
     bool HasPluginItems() const;        //whether the window shows items of plugins
+private:
+    bool m_double_clicked{};            //the next WM_LBUTTONUP belongs to a double click
+public:
     bool LostTaskbar() const { return m_hTaskbar && !::IsWindow(m_hTaskbar); }
     bool GetCannotInsertToTaskBar() const { return m_connot_insert_to_task_bar; }
     int GetErrorCode() const { return m_error_code; }

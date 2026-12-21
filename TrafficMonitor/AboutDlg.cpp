@@ -1,4 +1,5 @@
 ﻿#include "stdafx.h"
+#include "DarkMode.h"
 #include "TrafficMonitor.h"
 #include "AboutDlg.h"
 #include "MessageDlg.h"
@@ -85,15 +86,15 @@ BOOL CAboutDlg::OnInitDialog()
     m_tinyxml2_link.SetURL(_T("https://github.com/leethomason/tinyxml2"));
     m_musicplayer2_link.SetURL(_T("https://github.com/zhongyang219/MusicPlayer2"));
     m_simplenotepad_link.SetURL(_T("https://github.com/zhongyang219/SimpleNotePad"));
-    m_openhardwaremonitor_link.SetBackgroundColor(GetSysColor(COLOR_WINDOW));
-    m_tinyxml2_link.SetBackgroundColor(GetSysColor(COLOR_WINDOW));
-    m_musicplayer2_link.SetBackgroundColor(GetSysColor(COLOR_WINDOW));
-    m_simplenotepad_link.SetBackgroundColor(GetSysColor(COLOR_WINDOW));
-    m_mail.SetBackgroundColor(GetSysColor(COLOR_WINDOW));
-    m_acknowledgement.SetBackgroundColor(GetSysColor(COLOR_WINDOW));
-    m_github.SetBackgroundColor(GetSysColor(COLOR_WINDOW));
-    m_gitee.SetBackgroundColor(GetSysColor(COLOR_WINDOW));
-    m_license.SetBackgroundColor(GetSysColor(COLOR_WINDOW));
+    m_openhardwaremonitor_link.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
+    m_tinyxml2_link.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
+    m_musicplayer2_link.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
+    m_simplenotepad_link.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
+    m_mail.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
+    m_acknowledgement.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
+    m_github.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
+    m_gitee.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
+    m_license.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
 
     //设置版本信息
     CString version_info;
@@ -160,7 +161,7 @@ BOOL CAboutDlg::OnInitDialog()
         str_tool_tip += translator_url.c_str();
         m_tool_tip.AddTool(&m_translator_static, str_tool_tip);
     }
-    m_translator_static.SetBackgroundColor(GetSysColor(COLOR_WINDOW));
+    m_translator_static.SetBackgroundColor(DarkMode::SysColor(COLOR_WINDOW));
 
     //加载图片
     m_about_pic.LoadBitmap(IDB_ABOUT_BACKGROUND_HD);
@@ -228,7 +229,7 @@ BOOL CAboutDlg::OnEraseBkgnd(CDC* pDC)
     // TODO: 在此添加消息处理程序代码和/或调用默认值
     CRect draw_rect;
     GetClientRect(draw_rect);
-    pDC->FillSolidRect(draw_rect, GetSysColor(COLOR_WINDOW));
+    pDC->FillSolidRect(draw_rect, DarkMode::SysColor(COLOR_WINDOW));
 
     //绘制白色背景
     int white_height;       //白色区域的高度
@@ -247,7 +248,7 @@ BOOL CAboutDlg::OnEraseBkgnd(CDC* pDC)
     CRect rc_gray{ rc_line };
     rc_gray.top = rc_line.bottom;
     rc_gray.bottom = draw_rect.bottom;
-    pDC->FillSolidRect(rc_gray, GetSysColor(COLOR_BTNFACE));
+    pDC->FillSolidRect(rc_gray, DarkMode::SysColor(COLOR_BTNFACE));
 
     return TRUE;
     //return CBaseDialog::OnEraseBkgnd(pDC);
@@ -265,8 +266,8 @@ HBRUSH CAboutDlg::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
     {
         static HBRUSH hBackBrush{};
         if (hBackBrush == NULL)
-            hBackBrush = CreateSolidBrush(GetSysColor(COLOR_WINDOW));
-        pDC->SetBkColor(GetSysColor(COLOR_WINDOW));
+            hBackBrush = CreateSolidBrush(DarkMode::SysColor(COLOR_WINDOW));
+        pDC->SetBkColor(DarkMode::SysColor(COLOR_WINDOW));
         return hBackBrush;
     }
 

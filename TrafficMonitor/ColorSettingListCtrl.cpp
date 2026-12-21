@@ -1,4 +1,5 @@
 ﻿#include "stdafx.h"
+#include "DarkMode.h"
 #include "ColorSettingListCtrl.h"
 #include "DrawCommonHelper.h"
 
@@ -84,7 +85,7 @@ void CColorSettingListCtrl::OnNMCustomdraw(NMHDR *pNMHDR, LRESULT *pResult)
                 CDrawDoubleBuffer draw_double_buffer(pDC, item_rect);
                 //填充背景
                 item_rect.MoveToXY(0, 0);
-                draw_double_buffer.GetMemDC()->FillSolidRect(item_rect, GetSysColor(COLOR_WINDOW));
+                draw_double_buffer.GetMemDC()->FillSolidRect(item_rect, DarkMode::SysColor(COLOR_WINDOW));
                 //绘制颜色矩形
                 item_rect.DeflateRect(m_margin, m_margin);
                 draw_double_buffer.GetMemDC()->FillSolidRect(item_rect, iter->second);

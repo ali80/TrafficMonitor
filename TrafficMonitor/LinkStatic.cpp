@@ -1,6 +1,7 @@
 ﻿// CLinkStatic.cpp: 实现文件
 
 #include "stdafx.h"
+#include "DarkMode.h"
 #include "TrafficMonitor.h"
 #include "LinkStatic.h"
 
@@ -139,7 +140,7 @@ void CLinkStatic::OnPaint()
             dc.SelectObject(&m_hover_font);
         else
             dc.SelectObject(GetFont());
-        dc.SetTextColor(GetSysColor(COLOR_HOTLIGHT));
+        dc.SetTextColor(DarkMode::SysColor(COLOR_HOTLIGHT));
     }
     else
     {

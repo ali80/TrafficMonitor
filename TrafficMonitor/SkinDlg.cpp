@@ -2,6 +2,7 @@
 //
 
 #include "stdafx.h"
+#include "DarkMode.h"
 #include "TrafficMonitor.h"
 #include "SkinDlg.h"
 #include "afxdialogex.h"
@@ -133,7 +134,7 @@ BOOL CSkinDlg::OnInitDialog()
 
     //设置提示信息
     m_notify_static.SetTextColor(RGB(252, 128, 45));
-    m_notify_static.SetBackColor(GetSysColor(COLOR_BTNFACE));
+    m_notify_static.SetBackColor(DarkMode::SysColor(COLOR_BTNFACE));
     m_notify_static.SetWindowTextEx(_T(""));
 
     //显示预览图片

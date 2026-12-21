@@ -295,6 +295,7 @@ struct TaskbarItemColor //任务栏窗口每一项的颜色
 //选项设置中“任务栏窗口设置”的数据
 struct TaskBarSettingData : public PublicSettingData
 {
+    bool click_shows_graph{ true };         //a click on the window opens the speed graph (only in the ini file)
     COLORREF  back_color{ RGB(0, 0, 0) };   //背景颜色
     COLORREF transparent_color{ RGB(0, 0, 0) };     //透明色
     COLORREF status_bar_color{ RGB(0, 0, 0) };      // CPU/内存 状态条颜色
@@ -366,6 +367,7 @@ struct GeneralSettingData
     int traffic_tip_value;                  //要提示的流量临界值
     int traffic_tip_unit{};                 //要提示的流量值的单位（0: MB, 1: GB）
 
+    int window_theme{ 0 };                  //colors of the windows. 0: like Windows, 1: light, 2: dark (only in the ini file)
     bool month_limit_enable{ false };       //warn at 80% and 100% of a monthly amount of data
     int month_limit_gb{ 100 };
     int month_limit_notified{};             //the last warning: yyyymm * 1000 + percent

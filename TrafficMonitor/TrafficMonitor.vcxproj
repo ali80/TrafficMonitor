@@ -870,6 +870,9 @@
     <ClInclude Include="RecoveryPolicy.h" />
     <ClInclude Include="AppNetUsageDlg.h" />
     <ClInclude Include="SteadyToolTipCtrl.h" />
+    <ClInclude Include="SpeedHistory.h" />
+    <ClInclude Include="SpeedGraphDlg.h" />
+    <ClInclude Include="DarkMode.h" />
     <ClInclude Include="UpdateHelper.h" />
     <ClInclude Include="WIC.h" />
     <ClInclude Include="Win11TaskbarDlg.h" />
@@ -1001,6 +1004,8 @@
     </ClCompile>
     <ClCompile Include="AppNetUsageDlg.cpp" />
     <ClCompile Include="SteadyToolTipCtrl.cpp" />
+    <ClCompile Include="SpeedGraphDlg.cpp" />
+    <ClCompile Include="DarkMode.cpp" />
     <ClCompile Include="UpdateHelper.cpp" />
     <ClCompile Include="WIC.cpp" />
     <ClCompile Include="Win11TaskbarDlg.cpp" />

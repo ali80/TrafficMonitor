@@ -9,6 +9,8 @@
 #include "RecoveryPolicy.h"
 #include "AppNetMonitor.h"
 #include "AppNetUsageDlg.h"
+#include "SpeedGraphDlg.h"
+#include "DarkMode.h"
 #include "afxdialogex.h"
 #include <afxtaskdialog.h>
 #include "Test.h"
@@ -89,6 +91,7 @@ BEGIN_MESSAGE_MAP(CTrafficMonitorDlg, CDialog)
     ON_WM_LBUTTONDOWN()
     ON_COMMAND(ID_NETWORK_INFO, &CTrafficMonitorDlg::OnNetworkInfo)
     ON_COMMAND(ID_APP_NET_USAGE, &CTrafficMonitorDlg::OnAppNetUsage)
+    ON_COMMAND(ID_SPEED_GRAPH, &CTrafficMonitorDlg::OnSpeedGraph)
     ON_COMMAND(ID_ALWAYS_ON_TOP, &CTrafficMonitorDlg::OnAlwaysOnTop)
     ON_WM_INITMENUPOPUP()
     ON_COMMAND(ID_TRANSPARENCY_100, &CTrafficMonitorDlg::OnTransparency100)
@@ -1446,6 +1449,10 @@ void CTrafficMonitorDlg::AcquireNetworkData()
     //将当前监控时间间隔的流量转换成每秒时间间隔内的流量
     theApp.m_in_speed = static_cast<unsigned __int64>(cur_in_speed * 1000 / time_span);
     theApp.m_out_speed = static_cast<unsigned __int64>(cur_out_speed * 1000 / time_span);
+    {
+        std::lock_guard<std::mutex> lock(m_speed_history_mutex);
+        m_speed_history.Add(net_speed_time, theApp.m_in_speed, theApp.m_out_speed);
+    }
 
     m_connection_change_flag = false;    //清除连接发生变化的标志
 
@@ -2089,6 +2096,7 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
         CheckMonthLimit();
 
         CWindowsSettingHelper::CheckWindows10LightTheme();        //每隔1秒钟检查一下当前系统是否为白色主题
+        DarkMode::Refresh();        //windows that are opened from now on use the new colors
 
         //根据当前Win10颜色模式自动切换任务栏颜色
         bool light_mode = CWindowsSettingHelper::IsWindows10LightTheme();
@@ -2385,6 +2393,12 @@ void CTrafficMonitorDlg::OnNetworkInfo()
     //SetAlwaysOnTop(); //由于在“连接详情”对话框内设置了取消窗口置顶，所有在对话框关闭后，重新设置窗口置顶
     if (m_tBarDlg != nullptr)
         m_tBarDlg->m_tool_tips.SetWindowPos(&wndTopMost, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);  //重新设置任务栏窗口的提示信息置顶
+}
+
+
+void CTrafficMonitorDlg::OnSpeedGraph()
+{
+    CSpeedGraphDlg::Show();
 }
 
 
@@ -3543,6 +3557,12 @@ void CTrafficMonitorDlg::UpdateMonthTraffic()
     }
     m_month_traffic_before_today_kb = total_kb;
     m_month_traffic_ready = true;
+}
+
+std::vector<SpeedHistory::Sample> CTrafficMonitorDlg::GetSpeedHistory(SpeedHistory::Range range)
+{
+    std::lock_guard<std::mutex> lock(m_speed_history_mutex);
+    return m_speed_history.Get(range, GetTickCount64());
 }
 
 void CTrafficMonitorDlg::CheckMonthLimit()

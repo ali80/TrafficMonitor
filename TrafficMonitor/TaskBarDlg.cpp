@@ -6,6 +6,7 @@
 #include "TaskBarDlg.h"
 #include "afxdialogex.h"
 #include "TrafficMonitorDlg.h"
+#include "SpeedGraphDlg.h"
 #include "WindowsSettingHelper.h"
 #include "WIC.h"
 #include "Nullable.hpp"
@@ -1127,6 +1128,8 @@ void CTaskBarDlg::OnMouseMove(UINT nFlags, CPoint point)
 
 void CTaskBarDlg::OnLButtonDblClk(UINT nFlags, CPoint point)
 {
+    KillTimer(CLICK_TIMER);
+    m_double_clicked = true;
     // TODO: 在此添加消息处理程序代码和/或调用默认值
     if (CheckClickedItem(point) && m_clicked_item.IsPlugin() && m_clicked_item.PluginItem() != nullptr)
     {
@@ -1166,6 +1169,12 @@ void CTaskBarDlg::OnLButtonDblClk(UINT nFlags, CPoint point)
 void CTaskBarDlg::OnTimer(UINT_PTR nIDEvent)
 {
     // TODO: 在此添加消息处理程序代码和/或调用默认值
+    if (nIDEvent == CLICK_TIMER)
+    {
+        KillTimer(CLICK_TIMER);
+        CSpeedGraphDlg::Toggle();
+        return;
+    }
     if (nIDEvent == TASKBAR_TIMER)
     {
         if (m_menu_popuped)     //显示了右键菜单时，不显示鼠标提示
@@ -1374,6 +1383,12 @@ void CTaskBarDlg::OnLButtonUp(UINT nFlags, CPoint point)
                 return;
         }
     }
+    else if (theApp.m_taskbar_data.click_shows_graph && !m_double_clicked)
+    {
+        //Wait whether it becomes a double click
+        SetTimer(CLICK_TIMER, GetDoubleClickTime(), nullptr);
+    }
+    m_double_clicked = false;
 
     CDialogEx::OnLButtonUp(nFlags, point);
 }

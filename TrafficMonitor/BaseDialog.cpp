@@ -3,6 +3,7 @@
 
 #include "stdafx.h"
 #include "BaseDialog.h"
+#include "DarkMode.h"
 #include "afxdialogex.h"
 #include "IniHelper.h"
 #include "TrafficMonitor.h"
@@ -375,6 +376,8 @@ BOOL CBaseDialog::OnInitDialog()
         ReLoadLayoutResource();
 
 
+    DarkMode::ApplyToWindow(m_hWnd);
+
     //初始化窗口大小
     if (m_window_size.cx > 0 && m_window_size.cy > 0)
     {
@@ -445,6 +448,13 @@ INT_PTR CBaseDialog::DoModal()
 
 BOOL CBaseDialog::OnEraseBkgnd(CDC* pDC)
 {
+    if (DarkMode::IsDark())
+    {
+        CRect client;
+        GetClientRect(client);
+        ::FillRect(pDC->GetSafeHdc(), client, DarkMode::DialogBrush());
+        return TRUE;
+    }
     // 修改窗口背景（CDialogEx）
     if (m_brBkgr.GetSafeHandle() != NULL)
     {
@@ -460,6 +470,9 @@ BOOL CBaseDialog::OnEraseBkgnd(CDC* pDC)
 
 HBRUSH CBaseDialog::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
 {
+    HBRUSH dark_brush = DarkMode::OnCtlColor(pDC->GetSafeHdc(), pWnd->GetSafeHwnd(), nCtlColor);
+    if (dark_brush != NULL)
+        return dark_brush;
     // 修改窗口背景（CDialogEx）
     if (m_brBkgr.GetSafeHandle() != NULL)
     {

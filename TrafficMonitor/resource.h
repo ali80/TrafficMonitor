@@ -80,6 +80,7 @@
 #define IDR_LANGUAGE_DEFAULT            347
 #define IDR_DISPLAY_ITEM_CONTEXT_MENU   348
 #define IDD_APP_NET_USAGE_DIALOG        349
+#define IDD_SPEED_GRAPH_DIALOG          350
 #define IDS_PLUGIN_DETAILS              388
 #define IDC_STATIC_INFO                 1001
 #define IDC_STATIC1                     1002
@@ -362,6 +363,7 @@
 #define IDC_MONTH_LIMIT_EDIT            1232
 #define IDC_MONTH_LIMIT_STATIC          1233
 #define IDC_SETUP_TEMPERATURE_BUTTON    1234
+#define IDC_SPEED_GRAPH_RANGE_COMBO     1235
 #define ID_32771                        32771
 #define ID_NETWORK_INFO                 32772
 #define ID_32773                        32773
@@ -448,6 +450,7 @@
 #define ID_CALENDAR_JUMP_TO_TODAY       32872
 #define ID_EXPORT_HISTORY_CSV           33666
 #define ID_APP_NET_USAGE                33667
+#define ID_SPEED_GRAPH                  33668
 #define ID_FREQUENTY_ASKED_QUESTIONS    32873
 #define ID_CMD_TEST                     32874
 #define ID_SHOW_UP_SPEED                32875
@@ -484,9 +487,9 @@
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        350
-#define _APS_NEXT_COMMAND_VALUE         33668
-#define _APS_NEXT_CONTROL_VALUE         1235
+#define _APS_NEXT_RESOURCE_VALUE        351
+#define _APS_NEXT_COMMAND_VALUE         33669
+#define _APS_NEXT_CONTROL_VALUE         1236
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

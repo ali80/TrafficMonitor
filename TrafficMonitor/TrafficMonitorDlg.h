@@ -11,6 +11,7 @@
 #include "Common.h"
 #include "TaskBarDlg.h"
 #include "SteadyToolTipCtrl.h"
+#include "SpeedHistory.h"
 #include "SkinDlg.h"
 #include "HistoryTrafficDlg.h"
 #include "OptionsDlg.h"
@@ -199,6 +200,8 @@ protected:
     void WatchForHangs(bool recovered);
     void StopWatchdog();
     std::mutex m_history_mutex;             // the history data; only held briefly, never while writing files
+    std::mutex m_speed_history_mutex;
+    SpeedHistory m_speed_history;           // for the speed graph
     std::mutex m_history_save_mutex;        // the history files. Lock order: m_history_save_mutex is never locked under m_history_mutex
     unsigned __int64 m_saved_kbytes{};
     int m_history_backup_date{};            // yyyymmdd of the last backup (under m_history_save_mutex)
@@ -213,6 +216,7 @@ protected:
     std::atomic<bool> m_month_traffic_ready{};      //m_month_traffic_before_today_kb is known
 public:
     //The text of the mouse tooltips. is_shown: whether the window itself shows an item (it is left out then)
+    std::vector<SpeedHistory::Sample> GetSpeedHistory(SpeedHistory::Range range);
     CString BuildTooltip(const PublicSettingData& cfg, const std::function<bool(DisplayItem)>& is_shown, CTooltipLines& lines);
 protected:
     void SetTransparency();         //根据m_transparency的值设置窗口透明度
@@ -291,6 +295,7 @@ public:
     afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
     afx_msg void OnNetworkInfo();
     afx_msg void OnAppNetUsage();
+    afx_msg void OnSpeedGraph();
     afx_msg void OnAlwaysOnTop();
     afx_msg void OnTransparency100();
     afx_msg void OnTransparency80();

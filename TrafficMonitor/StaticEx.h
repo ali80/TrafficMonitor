@@ -4,6 +4,7 @@ CStatic类的派生类，用作带颜色的文本控件：
 在需要的时候调用SetWindowTextEx设置控件文本
 */
 #pragma once
+#include "DarkMode.h"
 #include "afxwin.h"
 class CStaticEx :
 	public CStatic
@@ -29,7 +30,7 @@ public:
 
 protected:
 	bool m_color_text{ false };
-	COLORREF m_text_color;	//控件文字颜色
+	COLORREF m_text_color{ DarkMode::SysColor(COLOR_WINDOWTEXT) };	//控件文字颜色
 	COLORREF m_back_color;
 	CString m_text;			//控件上的文本
 	Alignment m_align{};		//文本的对齐方式

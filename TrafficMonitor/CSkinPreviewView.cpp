@@ -2,6 +2,7 @@
 //
 
 #include "stdafx.h"
+#include "DarkMode.h"
 #include "TrafficMonitor.h"
 #include "CSkinPreviewView.h"
 
@@ -77,7 +78,7 @@ void CSkinPreviewView::OnDraw(CDC* pDC)
     //绘制纯色背景
     else
     {
-        drawer.FillRect(view_rect, GetSysColor(COLOR_WINDOW));
+        drawer.FillRect(view_rect, DarkMode::SysColor(COLOR_WINDOW));
     }
 
     //绘制预览图

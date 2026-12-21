@@ -4,6 +4,7 @@
 
 #include "stdafx.h"
 #include "TrafficMonitor.h"
+#include "DarkMode.h"
 #include "TrafficMonitorDlg.h"
 #include "crashtool.h"
 #include "UpdateHelper.h"
@@ -107,6 +108,8 @@ void CTrafficMonitorApp::LoadConfig()
     m_cfg_data.m_position_y = ini.GetInt(_T("config"), _T("position_y"), -1);
     m_cfg_data.m_auto_select = ini.GetBool(_T("connection"), _T("auto_select"), true);
     m_cfg_data.m_select_all = ini.GetBool(_T("connection"), _T("select_all"), false);
+    m_general_data.window_theme = ini.GetInt(L"config", L"window_theme", 0);
+    m_taskbar_data.click_shows_graph = ini.GetBool(L"task_bar", L"click_shows_graph", true);
     m_cfg_data.m_app_net_enable = ini.GetBool(L"app_network_usage", L"enable", true);
     m_cfg_data.m_app_net_show_in_tooltip = ini.GetBool(L"app_network_usage", L"show_in_tooltip", true);
     m_cfg_data.m_app_net_credit_proxies = ini.GetBool(L"app_network_usage", L"credit_proxies", true);
@@ -332,6 +335,8 @@ void CTrafficMonitorApp::SaveConfig()
     ini.WriteInt(L"config", L"position_y", m_cfg_data.m_position_y);
     ini.WriteBool(L"connection", L"auto_select", m_cfg_data.m_auto_select);
     ini.WriteBool(L"connection", L"select_all", m_cfg_data.m_select_all);
+    ini.WriteInt(L"config", L"window_theme", m_general_data.window_theme);
+    ini.WriteBool(L"task_bar", L"click_shows_graph", m_taskbar_data.click_shows_graph);
     ini.WriteBool(L"app_network_usage", L"enable", m_cfg_data.m_app_net_enable);
     ini.WriteBool(L"app_network_usage", L"show_in_tooltip", m_cfg_data.m_app_net_show_in_tooltip);
     ini.WriteBool(L"app_network_usage", L"credit_proxies", m_cfg_data.m_app_net_credit_proxies);
@@ -1326,6 +1331,7 @@ void CTrafficMonitorApp::InitMenuResourse()
     auto addIconsForMainWindowMenu = [&](const CMenu& menu)
     {
         CMenuIcon::AddIconToMenuItem(menu.GetSubMenu(0)->GetSafeHmenu(), 0, TRUE, GetMenuIcon(IDI_CONNECTION));
+        CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_SPEED_GRAPH, FALSE, GetMenuIcon(IDI_STATISTICS));
         addIconToSubMenu(menu, ID_CHANGE_SKIN, IDI_FUNCTION);
         addIconToSubMenu(menu, ID_ALWAYS_ON_TOP, IDI_MAIN_WINDOW);
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_NETWORK_INFO, FALSE, GetMenuIcon(IDI_INFO));
@@ -1374,6 +1380,7 @@ void CTrafficMonitorApp::InitMenuResourse()
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_OPEN_TASK_MANAGER, FALSE, GetMenuIcon(IDI_TASK_MANAGER));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_OPTIONS2, FALSE, GetMenuIcon(IDI_SETTINGS));
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_PLUGIN_MANAGE, FALSE, GetMenuIcon(IDI_PLUGINS));
+        CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_SPEED_GRAPH, FALSE, GetMenuIcon(IDI_STATISTICS));
         addIconToSubMenu(menu, ID_PLUGIN_MANAGE, IDI_FUNCTION);
         addIconToSubMenu(menu, ID_HELP, IDI_HELP);
         CMenuIcon::AddIconToMenuItem(menu.GetSafeHmenu(), ID_HELP, FALSE, GetMenuIcon(IDI_HELP));
@@ -1556,6 +1563,7 @@ BOOL CTrafficMonitorApp::InitInstance()
 
     //从ini文件载入设置
     LoadConfig();
+    DarkMode::Init(m_general_data.window_theme);
 
     m_taskbar_default_style.LoadConfig();
 

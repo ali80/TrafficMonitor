@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "TabDlg.h"
+#include "DarkMode.h"
 #include "TrafficMonitor.h"
 
 IMPLEMENT_DYNAMIC(CTabDlg, CBaseDialog)
@@ -44,9 +45,9 @@ BOOL CTabDlg::OnInitDialog()
     // TODO:  在此添加额外的初始化
     //将窗口背景设置成白色
     if (theApp.m_win_version.IsWindows11OrLater())
-        SetBackgroundColor(RGB(249, 249, 249));
+        SetBackgroundColor(DarkMode::DialogColor(RGB(249, 249, 249)));
     else
-        SetBackgroundColor(RGB(255, 255, 255));
+        SetBackgroundColor(DarkMode::DialogColor(RGB(255, 255, 255)));
 
     return TRUE;  // return TRUE unless you set the focus to a control
                   // 异常: OCX 属性页应返回 FALSE

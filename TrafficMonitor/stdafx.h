@@ -87,6 +87,7 @@ using std::ofstream;
 
 #define MAIN_TIMER 1234         //主定时器的ID
 #define DELAY_TIMER 1235        //延时定时器ID
+#define CLICK_TIMER 1250
 #define TASKBAR_TIMER 1236
 #define CONNECTION_DETAIL_TIMER 1237
 #define MONITOR_TIMER 1238
