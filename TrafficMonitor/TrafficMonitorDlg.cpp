@@ -6,6 +6,7 @@
 #include "TrafficMonitor.h"
 #include "TrafficMonitorDlg.h"
 #include "NetInterfaceHelper.h"
+#include "RecoveryPolicy.h"
 #include "AppNetMonitor.h"
 #include "AppNetUsageDlg.h"
 #include "afxdialogex.h"
@@ -43,8 +44,6 @@ CTrafficMonitorDlg::CTrafficMonitorDlg(CWnd* pParent /*=NULL*/)
 
 CTrafficMonitorDlg::~CTrafficMonitorDlg()
 {
-    free(m_pIfTable);
-
     if (m_tBarDlg != nullptr)
     {
         delete m_tBarDlg;
@@ -125,6 +124,7 @@ BEGIN_MESSAGE_MAP(CTrafficMonitorDlg, CDialog)
     ON_MESSAGE(WM_TASKBAR_MENU_POPED_UP, &CTrafficMonitorDlg::OnTaskbarMenuPopedUp)
     ON_COMMAND(ID_SHOW_NET_SPEED, &CTrafficMonitorDlg::OnShowNetSpeed)
     ON_WM_QUERYENDSESSION()
+    ON_WM_ENDSESSION()
     ON_WM_PAINT()
     ON_MESSAGE(WM_DPICHANGED, &CTrafficMonitorDlg::OnDpichanged)
     ON_MESSAGE(WM_TASKBAR_WND_CLOSED, &CTrafficMonitorDlg::OnTaskbarWndClosed)
@@ -404,34 +404,81 @@ void CTrafficMonitorDlg::AutoSelect()
         }
     }
     m_connection_selected = selected;
-    theApp.m_cfg_data.m_connection_name = GetConnection(m_connection_selected).description_2;
     m_connection_change_flag = true;
+}
+
+void CTrafficMonitorDlg::RequestConnectionRefresh()
+{
+    if (theApp.m_general_data.show_all_interface && theApp.m_cfg_data.m_select_all)
+    {
+        theApp.m_cfg_data.m_select_all = false;
+        theApp.m_cfg_data.m_auto_select = true;
+    }
+    std::lock_guard<std::mutex> lock(m_network_mutex);
+    m_requested_options = { theApp.m_cfg_data.m_auto_select, theApp.m_cfg_data.m_select_all,
+        theApp.m_general_data.show_all_interface, theApp.m_general_data.connections_hide,
+        m_connection_name_preferd, m_requested_options.revision + 1 };
+    m_sample_event.SetEvent();
+}
+
+void CTrafficMonitorDlg::PublishConnections()
+{
+    std::lock_guard<std::mutex> lock(m_network_mutex);
+    m_pending_view = { m_connections, m_connection_selected, m_network_options.revision };
+    m_view_pending = true;
+}
+
+void CTrafficMonitorDlg::ApplyConnectionView()
+{
+    if (m_menu_popuped)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(m_network_mutex);
+        if (!m_view_pending || m_pending_view.revision != m_requested_options.revision)
+            return;
+        m_menu_view = std::move(m_pending_view);
+        m_view_pending = false;
+    }
+    if (theApp.m_cfg_data.m_auto_select && !m_menu_view.adapters.empty())
+        theApp.m_cfg_data.m_connection_name = m_menu_view.adapters[m_menu_view.selected].description_2;
+    IniConnectionMenu(theApp.m_main_menu.GetSubMenu(0)->GetSubMenu(0));
+    IniConnectionMenu(theApp.m_main_menu_plugin.GetSubMenu(0)->GetSubMenu(0));
+    IniTaskBarConnectionMenu();
+}
+
+bool CTrafficMonitorDlg::ReadInterfaceTable(bool& rebuild)
+{
+    // The table can grow again between the size query and the read (VPN, resume).
+    m_pIfTable = nullptr;
+    for (int attempt = 0; attempt < 4; ++attempt)
+    {
+        DWORD bytes = static_cast<DWORD>(m_table_buffer.size());
+        auto table = bytes ? reinterpret_cast<MIB_IFTABLE*>(m_table_buffer.data()) : nullptr;
+        DWORD result = GetIfTable(table, &bytes, FALSE);
+        if (result == NO_ERROR && table)
+        {
+            m_pIfTable = table;
+            return true;
+        }
+        if (result != ERROR_INSUFFICIENT_BUFFER || bytes <= m_table_buffer.size())
+            break;
+        m_table_buffer.resize(bytes);
+        rebuild = true;
+    }
+    return false;
 }
 
 void CTrafficMonitorDlg::IniConnection()
 {
-    //为m_pIfTable开辟所需大小的内存
-    free(m_pIfTable);
-    m_dwSize = sizeof(MIB_IFTABLE);
-    m_pIfTable = (MIB_IFTABLE*)malloc(m_dwSize);
-    int rtn;
-    rtn = GetIfTable(m_pIfTable, &m_dwSize, FALSE);
-    if (rtn == ERROR_INSUFFICIENT_BUFFER)	//如果函数返回值为ERROR_INSUFFICIENT_BUFFER，说明m_pIfTable的大小不够
-    {
-        free(m_pIfTable);
-        m_pIfTable = (MIB_IFTABLE*)malloc(m_dwSize);	//用新的大小重新开辟一块内存
-    }
-    GetIfTable(m_pIfTable, &m_dwSize, FALSE);
-
     //获取当前所有的连接，并保存到m_connections容器中
-    if (!theApp.m_general_data.show_all_interface)
+    if (!m_network_options.show_all)
     {
         m_connections.clear();
         vector<NetWorkConection> connections;
         CAdapterCommon::GetAdapterInfo(connections);
         for (const auto& item : connections)
         {
-            if (!theApp.m_general_data.connections_hide.Contains(CCommon::StrToUnicode(item.description.c_str())))
+            if (!m_network_options.hidden.Contains(CCommon::StrToUnicode(item.description.c_str())))
                 m_connections.push_back(item);
         }
         CAdapterCommon::GetIfTableInfo(m_connections, m_pIfTable);
@@ -439,13 +486,6 @@ void CTrafficMonitorDlg::IniConnection()
     else
     {
         CAdapterCommon::GetAllIfTableInfo(m_connections, m_pIfTable);
-    }
-
-    //如果在设置了“显示所有网络连接”时设置了“选择全部”，则改为“自动选择”
-    if (theApp.m_general_data.show_all_interface && theApp.m_cfg_data.m_select_all)
-    {
-        theApp.m_cfg_data.m_select_all = false;
-        theApp.m_cfg_data.m_auto_select = true;
     }
 
     //写入调试日志
@@ -475,7 +515,7 @@ void CTrafficMonitorDlg::IniConnection()
     //if (m_connection_selected < 0 || m_connection_selected >= m_connections.size() || m_auto_select)
     //  AutoSelect();
     //选择网络连接
-    if (theApp.m_cfg_data.m_auto_select)    //自动选择
+    if (m_network_options.auto_select)    //自动选择
     {
         //连接列表已重建，原来的序号可能已经指向另一个网卡，因此必须立即重新选择
         AutoSelect();
@@ -489,20 +529,15 @@ void CTrafficMonitorDlg::IniConnection()
         m_connection_selected = 0;
         for (size_t i{}; i < m_connections.size(); i++)
         {
-            if (m_connections[i].description_2 == m_connection_name_preferd)
+            if (m_connections[i].description_2 == m_network_options.preferred)
                 m_connection_selected = i;
         }
     }
     if (m_connection_selected < 0 || m_connection_selected >= m_connections.size())
         m_connection_selected = 0;
-    theApp.m_cfg_data.m_connection_name = GetConnection(m_connection_selected).description_2;
-
-    //根据已获取到的连接在菜单中添加相应项目
-    IniConnectionMenu(theApp.m_main_menu.GetSubMenu(0)->GetSubMenu(0));      //向“选择网络连接”子菜单项添加项目
-    IniConnectionMenu(theApp.m_main_menu_plugin.GetSubMenu(0)->GetSubMenu(0));      //向“选择网络连接”子菜单项添加项目
-
-    IniTaskBarConnectionMenu();     //初始化任务栏窗口中的“选择网络连接”子菜单项
-
+    // An empty or unmapped list is common while network drivers resume.
+    m_retry_due = (m_connections.empty() || GetConnectIfTable(m_connection_selected).dwIndex == 0)
+        ? GetTickCount64() + 10000 : 0;
     m_restart_cnt++;    //记录初始化次数
     m_connection_change_flag = true;
 }
@@ -571,9 +606,9 @@ void CTrafficMonitorDlg::IniConnectionMenu(CMenu* pMenu)
         }
 
         CString connection_descr;
-        for (size_t i{}; i < m_connections.size(); i++)
+        for (size_t i{}; i < m_menu_view.adapters.size(); i++)
         {
-            connection_descr = CCommon::StrToUnicode(m_connections[i].description.c_str()).c_str();
+            connection_descr = CCommon::StrToUnicode(m_menu_view.adapters[i].description.c_str()).c_str();
             pMenu->AppendMenu(MF_STRING | MF_ENABLED, ID_SELECT_ALL_CONNECTION + i + 1, connection_descr);
         }
 
@@ -593,15 +628,15 @@ void CTrafficMonitorDlg::IniTaskBarConnectionMenu()
 void CTrafficMonitorDlg::SetConnectionMenuState(CMenu* pMenu)
 {
     if (theApp.m_cfg_data.m_select_all)
-        pMenu->CheckMenuRadioItem(0, m_connections.size() + 1, 1, MF_BYPOSITION | MF_CHECKED);
+        pMenu->CheckMenuRadioItem(0, m_menu_view.adapters.size() + 1, 1, MF_BYPOSITION | MF_CHECKED);
     else if (theApp.m_cfg_data.m_auto_select)       //m_auto_select为true时为自动选择，选中菜单的第1项
-        pMenu->CheckMenuRadioItem(0, m_connections.size() + 1, 0, MF_BYPOSITION | MF_CHECKED);
-    else        //m_auto_select为false时非自动选择，根据m_connection_selected的值选择对应的项
-        pMenu->CheckMenuRadioItem(0, m_connections.size() + 1, m_connection_selected + 2, MF_BYPOSITION | MF_CHECKED);
+        pMenu->CheckMenuRadioItem(0, m_menu_view.adapters.size() + 1, 0, MF_BYPOSITION | MF_CHECKED);
+    else        //m_auto_select为false时非自动选择，根据m_menu_view.selected的值选择对应的项
+        pMenu->CheckMenuRadioItem(0, m_menu_view.adapters.size() + 1, m_menu_view.selected + 2, MF_BYPOSITION | MF_CHECKED);
 
     //没有设置为“选择全部”时，将当前选择项设置为默认菜单项（加粗显示）
     if (!theApp.m_cfg_data.m_select_all)
-        pMenu->SetDefaultItem(m_connection_selected + 2, TRUE);
+        pMenu->SetDefaultItem(m_menu_view.selected + 2, TRUE);
     else
         pMenu->SetDefaultItem(-1, TRUE);
 }
@@ -779,70 +814,69 @@ void CTrafficMonitorDlg::UpdateNotifyIconTip()
     }
 
     CCommon::WStringCopy(m_ntIcon.szTip, 128, strTip);
-    ::Shell_NotifyIcon(NIM_MODIFY, &m_ntIcon);
-
+    // TaskbarCreated can be missed when Explorer restarts during resume.
+    if (!::Shell_NotifyIcon(NIM_MODIFY, &m_ntIcon) && theApp.m_general_data.show_notify_icon)
+        ::Shell_NotifyIcon(NIM_ADD, &m_ntIcon);
 }
 
-void CTrafficMonitorDlg::SaveHistoryTraffic()
+static int GetMonitorTimerCount(int second);
+
+void CTrafficMonitorDlg::RecordTraffic(unsigned __int64 received, unsigned __int64 sent)
 {
-    // 使用增量保存，只更新第一行和今天的记录，减少I/O操作
-    m_history_traffic.SaveTodayOnly();
+    std::lock_guard<std::mutex> lock(m_history_mutex);
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const auto& date = m_history_traffic.GetTodayTraffic();
+    const bool rollover = date.year != now.wYear || date.month != now.wMonth || date.day != now.wDay;
+    if (rollover)
+    {
+        m_history_traffic.OnDateChanged();
+        theApp.m_today_up_traffic = 0;
+        theApp.m_today_down_traffic = 0;
+    }
+    auto& today = m_history_traffic.GetTodayTraffic();
+    today.up_kBytes = (theApp.m_today_up_traffic += sent) / 1024u;
+    today.down_kBytes = (theApp.m_today_down_traffic += received) / 1024u;
+    if (rollover || m_monitor_time_cnt % GetMonitorTimerCount(60) == 0)
+        UpdateMonthTraffic();
+
+    // Persist even low-traffic days. A failed replace leaves the last good file intact.
+    if (rollover || (m_monitor_time_cnt % GetMonitorTimerCount(30) == 0 && today.kBytes() != m_saved_kbytes))
+    {
+        if (m_history_traffic.Save())
+            m_saved_kbytes = today.kBytes();
+    }
 }
 
 void CTrafficMonitorDlg::SaveHistoryTrafficFull()
 {
-    // 完整保存，用于程序退出时确保所有数据都保存
-    m_history_traffic.Save();
+    std::lock_guard<std::mutex> lock(m_history_mutex);
+    const auto& path = theApp.m_history_traffic_path;
+    if (m_history_traffic.Save())
+        CopyFile(path.c_str(), (path + L".bak").c_str(), FALSE);
 }
 
 void CTrafficMonitorDlg::LoadHistoryTraffic()
 {
     m_history_traffic.Load();
     CHistoryTrafficFile backup_file(theApp.m_history_traffic_path + L".bak");
-    backup_file.LoadSize();     //读取备份文件中流量记录的数量
-    
-    // 如果备份文件中流量记录的数量大于当前的数量，尝试从备份文件中恢复
-    if (backup_file.Size() > m_history_traffic.Size())
+    if (CCommon::FileExist(backup_file.GetFilePath().c_str()))
     {
-        size_t size_before = m_history_traffic.Size();
-        backup_file.Load();     //加载备份文件（会清理"未来"的记录）
-        size_t backup_size_after_load = backup_file.Size();  //加载后实际的记录数（可能因为清理"未来"记录而减少）
-        
-        // 加载后，如果备份文件的记录数仍然大于当前文件，才进行恢复
-        if (backup_size_after_load > m_history_traffic.Size())
+        // Older versions could overwrite a date while increasing the header count.
+        // Compare actual dates and restore missing days even for equal-sized files.
+        size_t before = m_history_traffic.Size();
+        backup_file.Load();
+        m_history_traffic.Merge(backup_file, true);
+        if (m_history_traffic.Size() > before)
         {
-            m_history_traffic.Merge(backup_file, true);
-            size_t size_after = m_history_traffic.Size();
-            size_t recovered_count = size_after - size_before;  //实际恢复的记录数
-            
-            // 只有当实际恢复了记录时才记录日志
-            if (recovered_count > 0)
-            {
-                CString log_info = CCommon::LoadTextFormat(IDS_HISTORY_TRAFFIC_LOST_ERROR_LOG, { size_before, recovered_count });
-                CCommon::WriteLog(log_info, theApp.m_log_path.c_str());
-            }
+            CString info = CCommon::LoadTextFormat(IDS_HISTORY_TRAFFIC_LOST_ERROR_LOG,
+                { before, m_history_traffic.Size() - before });
+            CCommon::WriteLog(info, theApp.m_log_path.c_str());
+            m_history_traffic.Save();
         }
     }
-
     theApp.m_today_up_traffic = m_history_traffic.GetTodayUpTraffic();
     theApp.m_today_down_traffic = m_history_traffic.GetTodayDownTraffic();
-}
-
-void CTrafficMonitorDlg::BackupHistoryTrafficFile()
-{
-    // 确保文件已保存到磁盘
-    wstring latest_file_path = theApp.m_history_traffic_path;
-    wstring backup_file_path = latest_file_path + L".bak";
-    
-    // 检查当前文件是否存在
-    if (!CCommon::FileExist(latest_file_path.c_str()))
-    {
-        return; // 当前文件不存在，无需备份
-    }
-    
-    // 直接备份当前文件（当前文件是最新的，包含最新的数据）
-    // 备份文件可能包含"未来"的记录，但恢复时会自动清理，所以总是备份当前文件即可
-    CopyFile(latest_file_path.c_str(), backup_file_path.c_str(), FALSE);
 }
 
 void CTrafficMonitorDlg::_OnOptions(int tab, CWnd* pParent)
@@ -922,7 +956,7 @@ void CTrafficMonitorDlg::ApplySettings(COptionsDlg& optionsDlg)
     }
 
     if (optionsDlg.m_tab3_dlg.IsShowAllInterfaceModified() || is_connections_hide_changed)
-        IniConnection();
+        RequestConnectionRefresh();
 
     if (optionsDlg.m_tab3_dlg.IsMonitorTimeSpanModified())      //如果监控时间间隔改变了，则重设定时器
     {
@@ -1166,6 +1200,9 @@ bool CTrafficMonitorDlg::IsTemperatureNeeded() const
 BOOL CTrafficMonitorDlg::OnInitDialog()
 {
     CDialog::OnInitDialog();
+    m_notification_window = m_hWnd;
+    const bool recovered = wcsstr(GetCommandLineW(), L"--hang-recovery") != nullptr;
+    m_watchdog = std::thread(&CTrafficMonitorDlg::WatchForHangs, this, recovered);
 
     // 设置此对话框的图标。  当应用程序主窗口不是对话框时，框架将自动
     //  执行此操作
@@ -1204,7 +1241,7 @@ BOOL CTrafficMonitorDlg::OnInitDialog()
     //设置窗口透明度
     SetTransparency();
 
-    IniConnection();    //初始化连接
+    RequestConnectionRefresh();
 
     //如果启动时设置了鼠标穿透或隐藏主窗口，并且没有显示任务栏窗口，则显示通知区图标
     if ((theApp.m_main_wnd_data.m_mouse_penetrate || theApp.m_cfg_data.m_hide_main_window) && !theApp.m_cfg_data.m_show_task_bar_wnd)
@@ -1247,7 +1284,7 @@ BOOL CTrafficMonitorDlg::OnInitDialog()
     SetTimer(MAIN_TIMER, 1000, NULL);
 
     SetTimer(MONITOR_TIMER, theApp.m_general_data.monitor_time_span, NULL);
-    AfxBeginThread(MonitorThreadCallback, (LPVOID)this);
+    m_monitor_started = AfxBeginThread(MonitorThreadCallback, this) != nullptr;
 
     //初始化窗口位置
     SetItemPosition();
@@ -1295,43 +1332,56 @@ static int GetMonitorTimerCount(int second)
 }
 
 
-void CTrafficMonitorDlg::DoMonitorAcquisition()
+void CTrafficMonitorDlg::AcquireNetworkData()
 {
-    //获取网络连接速度
-    int rtn{};
-    auto getLfTable = [&]() {
-        __try
+    {
+        std::lock_guard<std::mutex> lock(m_network_mutex);
+        if (m_network_options.revision != m_requested_options.revision)
         {
-            rtn = GetIfTable(m_pIfTable, &m_dwSize, FALSE);
+            m_network_options = m_requested_options;
+            m_rebuild_required = true;
         }
-        __except (EXCEPTION_EXECUTE_HANDLER)
+    }
+    if (!ReadInterfaceTable(m_rebuild_required))
+    {
+        m_rebuild_required = true;
+        theApp.m_in_speed = theApp.m_out_speed = 0;
+        return;
+    }
+    const int previous_selection = m_connection_selected;
+    const int previous_restart = m_restart_cnt;
+    // Never subtract counters from different interfaces, even when the table size is unchanged.
+    if (!m_rebuild_required)
+    {
+        for (const auto& adapter : m_connections)
         {
-            free(m_pIfTable);
-            m_dwSize = sizeof(MIB_IFTABLE);
-            m_pIfTable = (MIB_IFTABLE*)malloc(m_dwSize);
-            rtn = GetIfTable(m_pIfTable, &m_dwSize, FALSE);
-            if (rtn == ERROR_INSUFFICIENT_BUFFER)	//如果函数返回值为ERROR_INSUFFICIENT_BUFFER，说明m_pIfTable的大小不够
+            if (adapter.index < 0)
+                continue;
+            if (static_cast<DWORD>(adapter.index) >= m_pIfTable->dwNumEntries ||
+                m_pIfTable->table[adapter.index].dwIndex != adapter.if_index)
             {
-                free(m_pIfTable);
-                m_pIfTable = (MIB_IFTABLE*)malloc(m_dwSize);	//用新的大小重新开辟一块内存
+                m_rebuild_required = true;
+                break;
             }
-            GetIfTable(m_pIfTable, &m_dwSize, FALSE);
         }
-    };
-
-    getLfTable();
+    }
+    if (m_rebuild_required || (m_retry_due && GetTickCount64() >= m_retry_due))
+    {
+        IniConnection();
+        m_rebuild_required = false;
+    }
 
     //执行延时的自动选择（见IniConnection）
     ULONGLONG auto_select_due = m_auto_select_due_tick.load();
     if (auto_select_due != 0 && GetTickCount64() >= auto_select_due)
     {
         m_auto_select_due_tick = 0;
-        if (theApp.m_cfg_data.m_auto_select)
+        if (m_network_options.auto_select)
             AutoSelect();
     }
 
     bool octets_64bit{ true };
-    if (!theApp.m_cfg_data.m_select_all)        //获取当前选中连接的网速
+    if (!m_network_options.select_all)        //获取当前选中连接的网速
     {
         GetConnectionOctets(m_connection_selected, m_in_bytes, m_out_bytes, octets_64bit);
     }
@@ -1373,10 +1423,8 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
 
     //计算两次获取网速的时间间隔
     static ULONGLONG last_net_speed_time = 0;
-    ULONGLONG net_speed_time = CCommon::GetCurrentTimeSinceEpochMilliseconds();
-    int time_span = theApp.m_general_data.monitor_time_span;
-    if (last_net_speed_time != 0)
-        time_span = static_cast<int>(net_speed_time - last_net_speed_time);
+    ULONGLONG net_speed_time = GetTickCount64();
+    ULONGLONG time_span = (std::max)(1ULL, net_speed_time - last_net_speed_time);
     last_net_speed_time = net_speed_time;
 
     //将当前监控时间间隔的流量转换成每秒时间间隔内的流量
@@ -1390,7 +1438,7 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     m_last_octets_64bit = octets_64bit;
 
     //处于自动选择状态时，如果连续30秒没有网速，则可能自动选择的网络不对，此时执行一次自动选择
-    if (theApp.m_cfg_data.m_auto_select)
+    if (m_network_options.auto_select)
     {
         if (cur_in_speed == 0 && cur_out_speed == 0)
             m_zero_speed_cnt++;
@@ -1403,110 +1451,21 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
         }
     }
 
-    //检测当前日期是否改变，如果已改变，就向历史流量列表插入一个新的日期
-    SYSTEMTIME current_time;
-    GetLocalTime(&current_time);
-    static int last_check_day = -1;  //用于检测日期变化，重置保存状态
-    if (m_history_traffic.GetTodayTraffic().day != current_time.wDay)
-    {
-        m_history_traffic.OnDateChanged();
-        theApp.m_today_up_traffic = 0;
-        theApp.m_today_down_traffic = 0;
-        last_check_day = -1;  //重置日期标记，下次检查时会重新初始化保存状态
-    }
-
-    //统计今天已使用的流量
-    theApp.m_today_up_traffic += cur_out_speed;
-    theApp.m_today_down_traffic += cur_in_speed;
-    //每分钟（以及日期改变后）重新计算本月之前几天的流量
-    if (m_monitor_time_cnt % GetMonitorTimerCount(60) == 0 || last_check_day == -1)
-        UpdateMonthTraffic();
-    m_history_traffic.GetTodayTraffic().up_kBytes = theApp.m_today_up_traffic / 1024u;
-    m_history_traffic.GetTodayTraffic().down_kBytes = theApp.m_today_down_traffic / 1024u;
-    //每隔30秒保存一次流量历史记录
-    if (m_monitor_time_cnt % GetMonitorTimerCount(30) == GetMonitorTimerCount(30) - 1)
-    {
-        static unsigned __int64 last_today_kbytes = 0;
-        static bool last_today_kbytes_initialized = false;
-        unsigned __int64 current_kbytes = m_history_traffic.GetTodayTraffic().kBytes();
-        
-        //如果日期改变了，重置初始化状态
-        if (last_check_day != current_time.wDay)
-        {
-            last_today_kbytes_initialized = false;
-            last_check_day = current_time.wDay;
-        }
-        
-        //首次检查时初始化，不保存
-        if (!last_today_kbytes_initialized)
-        {
-            last_today_kbytes = current_kbytes;
-            last_today_kbytes_initialized = true;
-        }
-        else
-        {
-            //只有当30秒内流量变化超过10MB时才保存历史流量记录，防止磁盘写入过于频繁
-            unsigned __int64 change_kbytes = current_kbytes - last_today_kbytes;
-            if (change_kbytes >= 10240u) // 10MB = 10240KB
-            {
-                SaveHistoryTraffic();
-                last_today_kbytes = current_kbytes;
-            }
-        }
-    }
-
-    if (rtn == ERROR_INSUFFICIENT_BUFFER)
-    {
-        IniConnection();
-        CString info = CCommon::LoadText(IDS_INSUFFICIENT_BUFFER);
-        info.Replace(_T("<%cnt%>"), CCommon::IntToString(m_restart_cnt));
-        CCommon::WriteLog(info, theApp.m_log_path.c_str());
-    }
+    RecordTraffic(cur_in_speed, cur_out_speed);
 
     if (m_monitor_time_cnt % GetMonitorTimerCount(3) == GetMonitorTimerCount(3) - 1)
     {
-        //重新获取当前连接数量
-        static DWORD last_interface_num = -1;
-        DWORD interface_num;
-        GetNumberOfInterfaces(&interface_num);
-        if (last_interface_num != -1 && interface_num != last_interface_num)    //如果连接数发生变化，则重新初始化连接
+        // Interface counts and row positions can both change during a refresh.
+        static DWORD last_interface_num = 0;
+        if (last_interface_num != m_pIfTable->dwNumEntries)
         {
-            if (theApp.m_debug_log)
-            {
-                CString info = CCommon::LoadText(IDS_CONNECTION_NUM_CHANGED);
-                info.Replace(_T("<%before%>"), CCommon::IntToString(last_interface_num));
-                info.Replace(_T("<%after%>"), CCommon::IntToString(interface_num));
-                info.Replace(_T("<%cnt%>"), CCommon::IntToString(m_restart_cnt + 1));
-                CCommon::WriteLog(info, theApp.m_log_path.c_str());
-            }
-            IniConnection();
-            last_interface_num = interface_num;
-        }
-
-        string descr;
-        descr = (const char*)GetConnectIfTable(m_connection_selected).bDescr;
-        if (descr != theApp.m_cfg_data.m_connection_name)
-        {
-            //写入额外的调试信息
-            if (theApp.m_debug_log)
-            {
-                CString log_str;
-                log_str = _T("连接名称不匹配：\r\n");
-                log_str += _T("IfTable description: ");
-                log_str += descr.c_str();
-                log_str += _T("\r\nm_connection_name: ");
-                log_str += theApp.m_cfg_data.m_connection_name.c_str();
-                CCommon::WriteLog(log_str, (theApp.m_config_dir + L".\\connections.log").c_str());
-            }
-
-            IniConnection();
-            CString info = CCommon::LoadText(IDS_CONNECTION_NOT_MATCH);
-            info.Replace(_T("<%cnt%>"), CCommon::IntToString(m_restart_cnt));
-            CCommon::WriteLog(info, theApp.m_log_path.c_str());
+            if (last_interface_num && previous_restart == m_restart_cnt)
+                IniConnection();
+            last_interface_num = m_pIfTable->dwNumEntries;
         }
 
         //自动选择时，如果系统访问互联网使用的网卡变了（例如开机后网络才连上、Wi-Fi和有线之间切换、连接或断开VPN），切换到这个网卡
-        if (theApp.m_cfg_data.m_auto_select && !theApp.m_cfg_data.m_select_all)
+        if (m_network_options.auto_select && !m_network_options.select_all)
         {
             unsigned long route_if_index{};
             if (NetInterfaceHelper::GetInternetInterfaceIndex(route_if_index) && route_if_index != GetConnectIfTable(m_connection_selected).dwIndex)
@@ -1523,7 +1482,6 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
                         CCommon::WriteLog(log_str, (theApp.m_config_dir + L".\\connections.log").c_str());
                     }
                     m_connection_selected = index;
-                    theApp.m_cfg_data.m_connection_name = GetConnection(m_connection_selected).description_2;
                     m_connection_change_flag = true;
                     m_route_reinit_if_index = 0;
                 }
@@ -1537,6 +1495,13 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
         }
     }
 
+    if (previous_restart != m_restart_cnt || previous_selection != m_connection_selected)
+        PublishConnections();
+}
+
+void CTrafficMonitorDlg::DoMonitorAcquisition()
+{
+    AcquireNetworkData();
     bool lite_version = false;
 #ifdef WITHOUT_TEMPERATURE
     lite_version = true;
@@ -1730,48 +1695,86 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     m_monitor_time_cnt++;
 
     //发送监控信息更新消息
-    SendMessage(WM_MONITOR_INFO_UPDATED);
+    ::PostMessage(m_notification_window, WM_MONITOR_INFO_UPDATED, 0, 0);
 }
 
 UINT CTrafficMonitorDlg::MonitorThreadCallback(LPVOID dwUser)
 {
-    CTrafficMonitorDlg* pThis = (CTrafficMonitorDlg*)dwUser;
-    while (true)
+    auto& dlg = *static_cast<CTrafficMonitorDlg*>(dwUser);
+    while (WaitForSingleObject(dlg.m_sample_event.m_hObject, INFINITE) == WAIT_OBJECT_0)
     {
-        //获取一次监控数据
-        if (pThis->m_monitor_data_required)
-        {
-            pThis->DoMonitorAcquisition();
-            //获取到监控数据后重置flag
-            pThis->m_monitor_data_required = false;
-        }
-        else
-        {
-            Sleep(10);
-        }
-
-        // 检查退出标志
-        if (pThis->m_is_thread_exit)
-        {
-            // 触发事件，通知主线程工作线程已退出
-            pThis->m_threadExitEvent.SetEvent();
-            return 0;
-        }
+        if (dlg.m_is_thread_exit)
+            break;
+        dlg.DoMonitorAcquisition();
+        ++dlg.m_completed_samples;
     }
-
+    dlg.m_threadExitEvent.SetEvent();
     return 0;
 }
 
+void CTrafficMonitorDlg::WatchForHangs(bool recovered)
+{
+    RecoveryPolicy policy(recovered);
+    const HANDLE stop = m_stop_watchdog.m_hObject;
+    while (WaitForSingleObject(stop, 10000) == WAIT_TIMEOUT)
+    {
+        DWORD_PTR result{};
+        const bool responsive = ::SendMessageTimeout(m_notification_window, WM_NULL, 0, 0,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK, 1500, &result) != 0;
+        const bool paused = m_ending_session || theApp.IsInstallingUpdate() ||
+            IsDebuggerPresent() || GetSystemMetrics(SM_SHUTTINGDOWN);
+        auto action = policy.Observe(responsive, m_completed_samples.load(), paused);
+        if (action == RecoveryPolicy::Action::None || WaitForSingleObject(stop, 0) != WAIT_TIMEOUT)
+            continue;
+
+        // Start the same binary with the existing single-instance handoff. Leave
+        // this process intact if Windows cannot create the replacement.
+        std::wstring command = L"\"" + theApp.m_module_path + L"\" --hang-recovery --wait-for-exit="
+            + std::to_wstring(GetCurrentProcessId());
+        STARTUPINFOW startup{ sizeof(startup) };
+        PROCESS_INFORMATION child{};
+        if (CreateProcessW(theApp.m_module_path.c_str(), command.data(), nullptr, nullptr,
+            FALSE, 0, nullptr, theApp.m_module_dir.c_str(), &startup, &child))
+        {
+            CloseHandle(child.hThread);
+            CloseHandle(child.hProcess);
+            CCommon::WriteLog(action == RecoveryPolicy::Action::RestartUI
+                ? "Restarting after repeated UI timeouts." : "Restarting after monitoring stopped.",
+                theApp.m_log_path.c_str());
+            TerminateProcess(GetCurrentProcess(), 0);
+            return;
+        }
+        CCommon::WriteLog("Could not launch hang recovery.", theApp.m_log_path.c_str());
+        policy.Observe(false, 0, true);
+    }
+}
+
+void CTrafficMonitorDlg::StopWatchdog()
+{
+    m_stop_watchdog.SetEvent();
+    if (m_watchdog.joinable())
+        m_watchdog.join();
+}
 
 void CTrafficMonitorDlg::ExitMonitorThread()
 {
-    // 通知线程退出
+    if (!m_monitor_started)
+        return;
     m_is_thread_exit = true;
-
-    // 等待线程退出（硬件信息获取可能需要较长时间，等待时间不能太短，否则退出时线程仍可能在访问硬件监控对象）
-    ::WaitForSingleObject(m_threadExitEvent.m_hObject, 5000);
+    m_sample_event.SetEvent();
+    // Never destroy the dialog or unload hardware libraries under a live worker.
+    if (WaitForSingleObject(m_threadExitEvent.m_hObject, 5000) != WAIT_OBJECT_0)
+    {
+        CCommon::WriteLog("Monitor worker timed out during exit.", theApp.m_log_path.c_str());
+        if (m_history_mutex.try_lock())
+        {
+            m_history_traffic.Save();
+            m_history_mutex.unlock();
+        }
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
+    m_monitor_started = false;
 }
-
 
 void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
 {
@@ -1779,7 +1782,7 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
     if (nIDEvent == MONITOR_TIMER)
     {
         //通知线程获取监控数据
-        m_monitor_data_required = true;
+        m_sample_event.SetEvent();
     }
 
     if (nIDEvent == MAIN_TIMER)
@@ -1822,6 +1825,13 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
             }
 
             m_first_start = false;
+        }
+
+        if (!m_taskbar_wnd_pending && theApp.m_cfg_data.m_show_task_bar_wnd && !IsTaskbarWndValid())
+        {
+            CloseTaskBarWnd();
+            m_taskbar_wnd_pending = true;
+            m_taskbar_wait_seconds = 0;
         }
 
         //等待资源管理器任务栏就绪后打开任务栏窗口
@@ -2173,10 +2183,10 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
 
     }
 
-    if (nIDEvent == DELAY_TIMER)
+    if (nIDEvent == INIT_CONNECT_TIMER)
     {
-        AutoSelect();
-        KillTimer(DELAY_TIMER);
+        KillTimer(INIT_CONNECT_TIMER);
+        RequestConnectionRefresh();
     }
 
     if (nIDEvent == TASKBAR_TIMER)
@@ -2325,10 +2335,9 @@ void CTrafficMonitorDlg::OnNetworkInfo()
 {
     // TODO: 在此添加命令处理程序代码
     //弹出“连接详情”对话框
-    CNetworkInfoDlg aDlg(m_connections, m_pIfTable->table, m_connection_selected);
-    ////向CNetworkInfoDlg类传递自启动以来已发送和接收的字节数
-    //aDlg.m_in_bytes = m_pIfTable->table[m_connections[m_connection_selected].index].dwInOctets - m_connections[m_connection_selected].in_bytes;
-    //aDlg.m_out_bytes = m_pIfTable->table[m_connections[m_connection_selected].index].dwOutOctets - m_connections[m_connection_selected].out_bytes;
+    // A modal dialog keeps pumping messages, so give it its own stable adapter list.
+    auto adapters = m_menu_view.adapters;
+    CNetworkInfoDlg aDlg(adapters, m_menu_view.selected);
     aDlg.m_start_time = m_start_time;
     aDlg.DoModal();
     //SetAlwaysOnTop(); //由于在“连接详情”对话框内设置了取消窗口置顶，所有在对话框关闭后，重新设置窗口置顶
@@ -2400,12 +2409,13 @@ void CTrafficMonitorDlg::OnClose()
         AfxMessageBox(CCommon::LoadText(IDS_UPDATE_INSTALLING_WAIT), MB_OK | MB_ICONINFORMATION);
         return;
     }
+    StopWatchdog();
     theApp.m_cannot_save_config_warning = true;
     theApp.m_cannot_save_global_config_warning = true;
     theApp.SaveConfig();    //退出前保存设置到ini文件
     theApp.SaveGlobalConfig();
+    ExitMonitorThread();
     SaveHistoryTrafficFull();  // 退出时使用完整保存，确保所有数据都保存
-    BackupHistoryTrafficFile();
 
     if (IsTaskbarWndValid())
         m_tBarDlg->OnCancel();
@@ -2428,26 +2438,25 @@ BOOL CTrafficMonitorDlg::OnCommand(WPARAM wParam, LPARAM lParam)
     {
         theApp.m_cfg_data.m_select_all = true;
         theApp.m_cfg_data.m_auto_select = false;
-        m_connection_change_flag = true;
+        RequestConnectionRefresh();
     }
     //选择了“选择网络连接”子菜单中项目时的处理
     if (uMsg == ID_SELETE_CONNECTION)   //选择了“自动选择”菜单项
     {
-        AutoSelect();
         theApp.m_cfg_data.m_auto_select = true;
         theApp.m_cfg_data.m_select_all = false;
         theApp.SaveConfig();
-        m_connection_change_flag = true;
+        RequestConnectionRefresh();
     }
-    if (uMsg > ID_SELECT_ALL_CONNECTION && uMsg <= ID_SELECT_ALL_CONNECTION + m_connections.size()) //选择了一个网络连接
+    if (uMsg > ID_SELECT_ALL_CONNECTION && uMsg <= ID_SELECT_ALL_CONNECTION + m_menu_view.adapters.size()) //选择了一个网络连接
     {
-        m_connection_selected = uMsg - ID_SELECT_ALL_CONNECTION - 1;
-        theApp.m_cfg_data.m_connection_name = GetConnection(m_connection_selected).description_2;
+        m_menu_view.selected = uMsg - ID_SELECT_ALL_CONNECTION - 1;
+        theApp.m_cfg_data.m_connection_name = m_menu_view.adapters[m_menu_view.selected].description_2;
         m_connection_name_preferd = theApp.m_cfg_data.m_connection_name;
         theApp.m_cfg_data.m_auto_select = false;
         theApp.m_cfg_data.m_select_all = false;
         theApp.SaveConfig();
-        m_connection_change_flag = true;
+        RequestConnectionRefresh();
     }
 #ifdef DEBUG
     if (uMsg == ID_CMD_TEST)
@@ -2696,6 +2705,7 @@ void CTrafficMonitorDlg::OnShowNotifyIcon()
 
 void CTrafficMonitorDlg::OnDestroy()
 {
+    StopWatchdog();
     CDialog::OnDestroy();
 
     //程序退出时删除通知栏图标
@@ -2835,8 +2845,9 @@ LRESULT CTrafficMonitorDlg::OnTaskBarCreated(WPARAM wParam, LPARAM lParam)
     //资源管理器重新启动后，任务栏（特别是Windows11任务栏）的内容可能还没有加载完成，等待就绪后再打开任务栏窗口
     if (theApp.m_cfg_data.m_show_task_bar_wnd && !m_first_start)
     {
+        // Do not parent a new window to Explorer inside its broadcast.
         m_taskbar_wait_seconds = 0;
-        TryOpenTaskBarWnd();
+        m_taskbar_wnd_pending = true;
     }
     return LRESULT();
 }
@@ -2882,7 +2893,12 @@ void CTrafficMonitorDlg::OnChangeSkin()
 void CTrafficMonitorDlg::OnTrafficHistory()
 {
     // TODO: 在此添加命令处理程序代码
-    CHistoryTrafficDlg historyDlg(m_history_traffic.GetTraffics());
+    deque<HistoryTraffic> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(m_history_mutex);
+        snapshot = m_history_traffic.GetTraffics();
+    }
+    CHistoryTrafficDlg historyDlg(snapshot);
     historyDlg.DoModal();
 }
 
@@ -3032,16 +3048,21 @@ void CTrafficMonitorDlg::OnShowNetSpeed()
 }
 
 
+void CTrafficMonitorDlg::OnEndSession(BOOL ending)
+{
+    m_ending_session = ending != FALSE;
+    CDialog::OnEndSession(ending);
+}
+
 BOOL CTrafficMonitorDlg::OnQueryEndSession()
 {
     if (!CDialog::OnQueryEndSession())
         return FALSE;
 
-    // TODO:  在此添加专用的查询结束会话代码
+    m_ending_session = true;
     theApp.SaveConfig();
     theApp.SaveGlobalConfig();
     SaveHistoryTrafficFull();  // 系统关机时使用完整保存，确保所有数据都保存
-    BackupHistoryTrafficFile();
     CAppNetMonitor::Instance().SaveToday();
 
     if (theApp.m_debug_log)
@@ -3119,6 +3140,7 @@ afx_msg LRESULT CTrafficMonitorDlg::OnTaskbarWndClosed(WPARAM wParam, LPARAM lPa
 
 afx_msg LRESULT CTrafficMonitorDlg::OnMonitorInfoUpdated(WPARAM wParam, LPARAM lParam)
 {
+    ApplyConnectionView();
     Invalidate(FALSE);      //刷新窗口信息
 
     //更新鼠标提示
@@ -3224,7 +3246,7 @@ void CTrafficMonitorDlg::OnLButtonUp(UINT nFlags, CPoint point)
 
 void CTrafficMonitorDlg::OnRefreshConnectionList()
 {
-    IniConnection();
+    RequestConnectionRefresh();
 
 }
 
@@ -3310,35 +3332,10 @@ void CTrafficMonitorDlg::OnPluginDetailTaksbar()
 
 UINT CTrafficMonitorDlg::OnPowerBroadcast(UINT nPowerEvent, LPARAM nEventData)
 {
-    // 系统从休眠恢复
-    if (nPowerEvent == PBT_APMRESUMESUSPEND)
+    if (nPowerEvent == PBT_APMRESUMEAUTOMATIC || nPowerEvent == PBT_APMRESUMESUSPEND)
     {
-        //延迟一段时间后重新初始化网络连接
-        KillTimer(INIT_CONNECT_TIMER);
-        static CTrafficMonitorDlg* pThis = this;
-        static int check_times = 0;
-        SetTimer(INIT_CONNECT_TIMER, 10000, [](HWND, UINT, UINT_PTR, DWORD) {
-            pThis->IniConnection();
-            check_times++;
-
-            //写入日志
-            CString info = CCommon::LoadTextFormat(IDS_RESTORE_FROM_SLEEP_LOG, {pThis->m_restart_cnt });
-            CCommon::WriteLog(info, theApp.m_log_path.c_str());
-
-            //如果连接为空，定时器继续运行，每隔一段时间重新初始化连接
-            if (pThis->m_connections.size() == 0)
-            {
-                //超过20次，结束定时器
-                if (check_times >= 20)
-                    pThis->KillTimer(INIT_CONNECT_TIMER);
-            }
-            //成功获取到连接，结束定时器
-            else
-            {
-                pThis->KillTimer(INIT_CONNECT_TIMER);
-                check_times = 0;
-            }
-        });
+        // Coalesce the two wake notifications. The worker also handles late adapters.
+        SetTimer(INIT_CONNECT_TIMER, 10000, nullptr);
     }
     return CDialog::OnPowerBroadcast(nPowerEvent, nEventData);
 }
@@ -3496,7 +3493,7 @@ afx_msg LRESULT CTrafficMonitorDlg::OnUpdateInstallDone(WPARAM wParam, LPARAM lP
 
 void CTrafficMonitorDlg::UpdateMonthTraffic()
 {
-    //此函数在监控线程中调用（历史流量数据也只在监控线程中修改），因此不需要加锁。
+    // Called by RecordTraffic under m_history_mutex.
     //使用原始记录列表而不是GetTraffics()，因为后者会重建缓存，而历史流量对话框可能正在使用这个缓存
     SYSTEMTIME now{};
     GetLocalTime(&now);

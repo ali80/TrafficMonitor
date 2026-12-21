@@ -50,13 +50,13 @@ void CHistoryTrafficFile::UpdateCache() const
 	m_cache_dirty = false; // 标记缓存已更新
 }
 
-void CHistoryTrafficFile::Save() const
+bool CHistoryTrafficFile::Save() const
 {
-	ofstream file{ m_file_path };
+	// Always write the complete snapshot. Row two on disk may still be yesterday.
+	const wstring temporary = m_file_path + L".tmp";
+	ofstream file{ temporary };
 	if (!file.is_open())
-	{
-		return;
-	}
+		return false;
 
 	char buff[64];
 	
@@ -75,79 +75,13 @@ void CHistoryTrafficFile::Save() const
 	}
 
 	file.close();
-}
-
-bool CHistoryTrafficFile::IsTodayRecord() const
-{
-	// 检查今天的记录日期是否正确
-	SYSTEMTIME current_time;
-	GetLocalTime(&current_time);
-	
-	return (m_today_traffic.year == current_time.wYear &&
-			m_today_traffic.month == current_time.wMonth &&
-			m_today_traffic.day == current_time.wDay);
-}
-
-void CHistoryTrafficFile::SaveTodayOnly() const
-{
-	// 增量保存：只更新第一行（lines计数）和第二行（今天的记录）
-	// 前提：今天的记录日期正确（程序自己维护，无需读取文件判断）
-	
-	// 如果今天的记录日期不正确，说明日期刚改变，使用完整保存
-	if (!IsTodayRecord())
+	if (!file || !MoveFileExW(temporary.c_str(), m_file_path.c_str(),
+		MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
 	{
-		Save();
-		return;
+		DeleteFileW(temporary.c_str());
+		return false;
 	}
-
-	// 文件不存在时，使用完整保存（首次保存）
-	if (!CCommon::FileExist(m_file_path.c_str()))
-	{
-		Save();
-		return;
-	}
-
-	// 读取文件剩余行（第3行及之后），用于增量更新
-	vector<string> remaining_lines;
-	ifstream in_file{ m_file_path };
-	if (in_file.is_open())
-	{
-		string line;
-		int line_num = 0;
-		while (std::getline(in_file, line))
-		{
-			line_num++;
-			if (line_num > 2) // 跳过前两行
-			{
-				remaining_lines.push_back(line);
-			}
-		}
-		in_file.close();
-	}
-
-	// 写入更新后的文件
-	ofstream out_file{ m_file_path };
-	if (!out_file.is_open())
-	{
-		return;
-	}
-
-	// 第一行：lines计数（今天的记录 + 历史记录）
-	size_t total_size = 1 + m_history_traffics.size();
-	char buff[64];
-	sprintf_s(buff, "lines: \"%u\"", static_cast<unsigned int>(total_size));
-	out_file << buff << "\n";
-
-	// 第二行：今天的记录
-	WriteTrafficRecord(out_file, m_today_traffic);
-
-	// 剩余行：从文件读取，直接写入（不格式化）
-	for (const auto& line : remaining_lines)
-	{
-		out_file << line << "\n";
-	}
-
-	out_file.close();
+	return true;
 }
 
 void CHistoryTrafficFile::Load()
@@ -161,15 +95,10 @@ void CHistoryTrafficFile::Load()
 	HistoryTraffic traffic;
 	bool is_first_data_line = true; // 标记是否是第一条数据行（今天的记录）
 	
-	if (CCommon::FileExist(m_file_path.c_str()))
+	if (std::getline(file, current_line)) // header
 	{
-		// 跳过第一行（lines:）
-		std::getline(file, current_line);
-		
-		while (!file.eof())
+		while (std::getline(file, current_line))
 		{
-			std::getline(file, current_line);
-
 			if (current_line.size() < 12)
 			{
 				continue;
@@ -229,24 +158,6 @@ void CHistoryTrafficFile::Load()
 	MormalizeData();
 }
 
-void CHistoryTrafficFile::LoadSize()
-{
-	ifstream file{ m_file_path };
-	string current_line, temp;
-	if (CCommon::FileExist(m_file_path.c_str()))
-	{
-		std::getline(file, current_line); // 读取第一行
-		size_t index = current_line.find("lines:");
-		if (index != wstring::npos)
-		{
-			index = current_line.find("\"", index + 6);
-			size_t index1 = current_line.find("\"", index + 1);
-			temp = current_line.substr(index + 1, index1 - index - 1);
-			m_size = atoll(temp.c_str());
-		}
-	}
-}
-
 void CHistoryTrafficFile::Merge(const CHistoryTrafficFile& history_traffic, bool ignore_same_data)
 {
 	HistoryTraffic today_traffic = CreateTodayTraffic();
@@ -294,6 +205,11 @@ void CHistoryTrafficFile::Merge(const CHistoryTrafficFile& history_traffic, bool
 				});
 			if (it != m_history_traffics.end())
 			{
+				if (!it->mixed && !traffic.mixed)
+				{
+					it->up_kBytes = (std::max)(it->up_kBytes, traffic.up_kBytes);
+					it->down_kBytes = (std::max)(it->down_kBytes, traffic.down_kBytes);
+				}
 				continue; // 找到相同日期的记录，跳过
 			}
 		}

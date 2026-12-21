@@ -6,10 +6,8 @@ public:
 	CHistoryTrafficFile(const wstring& file_path);
 	~CHistoryTrafficFile();
 
-	void Save() const;
-	void SaveTodayOnly() const;	// 仅更新第一行（lines计数）和今天的记录（第二行），用于频繁保存时减少I/O
+	bool Save() const;
 	void Load();
-	void LoadSize();			//仅读取文件的大小
 	void Merge(const CHistoryTrafficFile& history_traffic, bool ignore_same_data = false);		//合并另一个CHistoryTrafficFile对象。如果ignore_same_data为true，则忽略相同日期的项，否则将相同日期的流量数据相加
 	void OnDateChanged();		//日期改变时调用，将今天的记录移到历史记录，创建新的今天的记录
 
@@ -21,7 +19,7 @@ public:
 	const deque<HistoryTraffic>& GetTraffics() const { if (m_cache_dirty) UpdateCache(); return m_traffics_cache; }
 	
 	// 获取今天的记录（第一条）
-	HistoryTraffic& GetTodayTraffic() { return m_today_traffic; }
+	HistoryTraffic& GetTodayTraffic() { InvalidateCache(); return m_today_traffic; }
 	const HistoryTraffic& GetTodayTraffic() const { return m_today_traffic; }
 	
 	// 获取历史记录链表
@@ -33,7 +31,6 @@ public:
 
 private:
 	void MormalizeData();		//将历史流量数据排序并合并相同项
-	bool IsTodayRecord() const;	//检查今天的记录日期是否正确
 	void UpdateCache() const;	//更新缓存（用于统计功能）
 	void WriteTrafficRecord(ofstream& file, const HistoryTraffic& traffic) const;	//写入一条流量记录到文件
 	HistoryTraffic CreateTodayTraffic() const;	//创建今天的记录（日期为当前日期，流量为0）

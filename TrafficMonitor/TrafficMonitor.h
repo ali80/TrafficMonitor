@@ -47,8 +47,8 @@ public:
     wstring m_config_dir;
 
     //以下数据定义为App类中的公共成员，以便于在主对话框和任务栏窗口中都能访问
-    unsigned __int64 m_in_speed{};      //下载速度
-    unsigned __int64 m_out_speed{};     //上传速度
+    std::atomic<unsigned __int64> m_in_speed{};      //下载速度
+    std::atomic<unsigned __int64> m_out_speed{};     //上传速度
     int m_cpu_usage{ -1 };      //CPU利用率
     int m_memory_usage{ -1 };   //内存利用率
     int m_used_memory{};    //可用物理内存（单位为KB）
@@ -61,8 +61,8 @@ public:
     int m_gpu_usage{ -1 };      //显卡利用率
     int m_hdd_usage{ -1 };      //硬盘利用率
 
-    unsigned __int64 m_today_up_traffic{};  //今天已使用的上传流量
-    unsigned __int64 m_today_down_traffic{};    //今天已使用的下载流量
+    std::atomic<unsigned __int64> m_today_up_traffic{};  //今天已使用的上传流量
+    std::atomic<unsigned __int64> m_today_down_traffic{};    //今天已使用的下载流量
 
     bool m_cannot_save_config_warning{ true };  //指示是否会在无法保存设置时弹出提示框
     bool m_cannot_save_global_config_warning{ true };   //指示是否会在无法保存设置时弹出提示框

@@ -26,6 +26,8 @@
 #include "PdhHardwareQuery/GpuUsage.h"
 #include "PdhHardwareQuery/DiskUsage.h"
 #include "HistoryTrafficFile.h"
+#include <mutex>
+#include <thread>
 
 // CTrafficMonitorDlg 对话框
 class CTrafficMonitorDlg : public CDialog
@@ -58,9 +60,35 @@ protected:
     NOTIFYICONDATA m_ntIcon;    //通知区域图标
     CTaskBarDlg* m_tBarDlg{};     //任务栏窗口的指针
 
-    vector<NetWorkConection> m_connections; //保存获取到的要显示到“选择网卡”菜单项中的所有网络连接
-    MIB_IFTABLE* m_pIfTable;
-    DWORD m_dwSize{};	//m_pIfTable的大小
+    // Only the monitor thread touches the live interface table and adapter list.
+    // Never hold the handoff lock during IP Helper calls, disk I/O or UI work.
+    struct NetworkOptions
+    {
+        bool auto_select{}, select_all{}, show_all{};
+        StringSet hidden;
+        string preferred;
+        unsigned revision{};
+    };
+    struct ConnectionView
+    {
+        vector<NetWorkConection> adapters;
+        int selected{};
+        unsigned revision{};
+    };
+    std::mutex m_network_mutex;
+    NetworkOptions m_requested_options, m_network_options;
+    ConnectionView m_pending_view, m_menu_view;
+    bool m_view_pending{};
+    void RequestConnectionRefresh();
+    void PublishConnections();
+    void ApplyConnectionView();
+    bool ReadInterfaceTable(bool& rebuild);
+    void AcquireNetworkData();
+    vector<NetWorkConection> m_connections;
+    vector<BYTE> m_table_buffer;
+    MIB_IFTABLE* m_pIfTable{};
+    bool m_rebuild_required{ true };
+    ULONGLONG m_retry_due{};
     int m_connection_selected{ 0 }; //要显示流量的连接的序号
     unsigned __int64 m_in_bytes{};        //当前已接收的字节数
     unsigned __int64 m_out_bytes{};   //当前已发送的字节数
@@ -156,9 +184,19 @@ protected:
 
     void DoMonitorAcquisition();    //获取一次监控信息
     static UINT MonitorThreadCallback(LPVOID dwUser);   //获取监控信息的线程函数
-    bool m_monitor_data_required{ false };          //线程中需要获取监控数据标志，当需要获取监控数据时置为true，获取到一次监控数据时置为false
-    bool m_is_thread_exit{ false }; //线程退出标志
-    CEvent m_threadExitEvent;       //用于通知主线程工作线程已退出
+    CEvent m_sample_event;
+    std::atomic<bool> m_is_thread_exit{ false };
+    CEvent m_threadExitEvent{ FALSE, TRUE };
+    bool m_monitor_started{};
+    HWND m_notification_window{};
+    std::atomic<unsigned> m_completed_samples{};
+    std::atomic<bool> m_ending_session{};
+    CEvent m_stop_watchdog{ FALSE, TRUE };
+    std::thread m_watchdog;
+    void WatchForHangs(bool recovered);
+    void StopWatchdog();
+    std::mutex m_history_mutex;
+    unsigned __int64 m_saved_kbytes{};
 public:
     void ExitMonitorThread();       //停止监控线程
 
@@ -196,10 +234,9 @@ public:
 protected:
     void UpdateNotifyIconTip();     //更新通知区图标的鼠标提示
 
-    void SaveHistoryTraffic();        // 增量保存，只更新第一行和今天的记录
-    void SaveHistoryTrafficFull();    // 完整保存，用于程序退出时确保所有数据都保存
+    void SaveHistoryTrafficFull();
+    void RecordTraffic(unsigned __int64 received, unsigned __int64 sent);
     void LoadHistoryTraffic();
-    void BackupHistoryTrafficFile();
 
     void _OnOptions(int tab, CWnd* pParent);   //打开“选项”对话框的处理，tab：打开时切换的标签
 
@@ -285,6 +322,7 @@ protected:
 public:
     afx_msg void OnShowNetSpeed();
     afx_msg BOOL OnQueryEndSession();
+    afx_msg void OnEndSession(BOOL ending);
     afx_msg void OnPaint();
 protected:
     afx_msg LRESULT OnDpichanged(WPARAM wParam, LPARAM lParam);

@@ -5,7 +5,7 @@
 struct NetWorkConection
 {
 	unsigned long if_index{};	//interface index (IP_ADAPTER_INFO::Index, MIB_IFROW::dwIndex), 0 if unknown
-	int index{};			//该连接在MIB_IFTABLE中的索引
+	int index{ -1 };			//该连接在MIB_IFTABLE中的索引
 	string description;		//网络描述（获取自GetAdapterInfo）
 	string description_2;	//网络描述（获取自GetIfTable）
 	unsigned int in_bytes;	//初始时已接收字节数
@@ -36,7 +36,4 @@ private:
 	//根据一个网络连接描述判断是否在IfTable列表里，返回索引，找不到则返回-1
 	static int FindConnectionInIfTable(string connection, MIB_IFTABLE* pIfTable);
 
-	//根据一个网络连接描述判断是否在IfTable接列表里，返回索引，找不到则返回-1。只需要部分匹配
-	static int FindConnectionInIfTableFuzzy(string connection, MIB_IFTABLE* pIfTable);
 };
-
