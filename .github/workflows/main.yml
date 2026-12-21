@@ -20,6 +20,15 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: windows-2022
+    steps:
+    - uses: actions/checkout@v4
+    # Each file in tests/ is a small program of its own that needs nothing but the standard library
+    - name: Build and run tests
+      shell: cmd
+      run: tests\run.cmd
+
   build:
     runs-on: windows-2022
     strategy:
@@ -106,7 +115,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, test]
     runs-on: windows-2022
     permissions:
       contents: write

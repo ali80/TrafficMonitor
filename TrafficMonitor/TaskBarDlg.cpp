@@ -744,6 +744,12 @@ void CTaskBarDlg::ApplySettings()
 {
     SetTextFont();
     CalculateWindowSize();
+    Invalidate(FALSE);
+}
+
+bool CTaskBarDlg::HasPluginItems() const
+{
+    return std::any_of(m_item_widths.begin(), m_item_widths.end(), [](const ItemWidthInfo& item) { return item.IsPlugin(); });
 }
 
 void CTaskBarDlg::CalculateWindowSize()

@@ -413,9 +413,17 @@ BOOL CGeneralSettingsDlg::OnInitDialog()
     CheckDlgButton(IDC_HDD_CHECK, m_data.IsHardwareEnable(HI_HDD));
     CheckDlgButton(IDC_MBD_CHECK, m_data.IsHardwareEnable(HI_MBD));
 
-    if (theApp.m_pMonitor != nullptr)
+    //The lock is held while the sensors are read or the library loads, which can take seconds. The UI thread must not
+    //wait that long (the taskbar would hang with it): the lists then stay empty until the page is opened again
+    bool hardware_locked{};
+    for (int i = 0; theApp.m_pMonitor != nullptr && !hardware_locked && i < 20; i++)
     {
-        CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
+        hardware_locked = (::TryEnterCriticalSection(&theApp.m_minitor_lib_critical.m_sect) != FALSE);
+        if (!hardware_locked)
+            ::Sleep(50);
+    }
+    if (hardware_locked && theApp.m_pMonitor != nullptr)
+    {
         //初始化选择硬盘下拉列表
         if (!CTrafficMonitorDlg::Instance()->IsGetDiskUsageByPdh())
         {
@@ -433,6 +441,8 @@ BOOL CGeneralSettingsDlg::OnInitDialog()
             cur_index = 0;
         m_select_cpu_combo.SetCurSel(cur_index);
     }
+    if (hardware_locked)
+        ::LeaveCriticalSection(&theApp.m_minitor_lib_critical.m_sect);
 #endif
 
     //不含温度监控的版本，禁用温度相关的控件

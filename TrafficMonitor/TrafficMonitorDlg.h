@@ -198,8 +198,12 @@ protected:
     std::thread m_watchdog;
     void WatchForHangs(bool recovered);
     void StopWatchdog();
-    std::mutex m_history_mutex;
+    std::mutex m_history_mutex;             // the history data; only held briefly, never while writing files
+    std::mutex m_history_save_mutex;        // the history files. Lock order: m_history_save_mutex is never locked under m_history_mutex
     unsigned __int64 m_saved_kbytes{};
+    int m_history_backup_date{};            // yyyymmdd of the last backup (under m_history_save_mutex)
+    bool SaveHistoryFile(const CHistoryTrafficFile& history, bool always_backup);
+    void TrySaveHistory();                  // for a hung program about to be ended: gives up instead of waiting
 public:
     void ExitMonitorThread();       //停止监控线程
 

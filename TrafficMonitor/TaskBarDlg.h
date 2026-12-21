@@ -198,6 +198,7 @@ public:
     void UpdateToolTips();
 
     bool IsMenuOpen() const { return m_menu_popuped; }
+    bool HasPluginItems() const;        //whether the window shows items of plugins
     bool LostTaskbar() const { return m_hTaskbar && !::IsWindow(m_hTaskbar); }
     bool GetCannotInsertToTaskBar() const { return m_connot_insert_to_task_bar; }
     int GetErrorCode() const { return m_error_code; }

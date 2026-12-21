@@ -137,10 +137,16 @@ struct CAppNetMonitor::Impl
     std::mutex pending_mutex;
     std::unordered_map<DWORD, Bytes> pending;     // PID -> bytes since the last Update
 
-    // ---- owned by Update (monitor thread); apps/snapshot also read by the UI ----
+    // ---- the list for the UI ----
+    // Has its own lock, only held while the list is copied. Update holds data_mutex while it asks the service manager
+    // for names, flushes the ETW session and writes files; the UI thread must never wait for those (the taskbar
+    // window is a child of Explorer's taskbar, which would hang with it).
+    mutable std::mutex snapshot_mutex;
+    std::vector<CAppNetMonitor::AppInfo> snapshot;
+
+    // ---- owned by Update (monitor thread) ----
     mutable std::mutex data_mutex;
     std::map<std::wstring, App> apps;               // key -> app, everything seen today
-    std::vector<CAppNetMonitor::AppInfo> snapshot;
     std::wstring today_file_path;
     int today_year{}, today_month{}, today_day{};
     bool today_loaded{ false };
@@ -439,7 +445,7 @@ unsigned long CAppNetMonitor::GetLastErrorCode() const
 std::vector<CAppNetMonitor::AppInfo> CAppNetMonitor::GetApps() const
 {
     Impl* impl = GetImpl();
-    std::lock_guard<std::mutex> lock(impl->data_mutex);
+    std::lock_guard<std::mutex> lock(impl->snapshot_mutex);
     return impl->snapshot;
 }
 
@@ -727,8 +733,8 @@ void CAppNetMonitor::Impl::CheckDateLocked()
 
 void CAppNetMonitor::Impl::BuildSnapshotLocked()
 {
-    snapshot.clear();
-    snapshot.reserve(apps.size());
+    std::vector<CAppNetMonitor::AppInfo> list;
+    list.reserve(apps.size());
     for (const auto& item : apps)
     {
         const App& app = item.second;
@@ -745,9 +751,9 @@ void CAppNetMonitor::Impl::BuildSnapshotLocked()
         info.avg_up_speed = app.avg_speed.up;
         info.today_down = app.today.down;
         info.today_up = app.today.up;
-        snapshot.push_back(std::move(info));
+        list.push_back(std::move(info));
     }
-    std::sort(snapshot.begin(), snapshot.end(), [](const CAppNetMonitor::AppInfo& a, const CAppNetMonitor::AppInfo& b)
+    std::sort(list.begin(), list.end(), [](const CAppNetMonitor::AppInfo& a, const CAppNetMonitor::AppInfo& b)
     {
         if (a.AvgTotalSpeed() != b.AvgTotalSpeed())
             return a.AvgTotalSpeed() > b.AvgTotalSpeed();
@@ -755,6 +761,8 @@ void CAppNetMonitor::Impl::BuildSnapshotLocked()
             return a.TodayTotal() > b.TodayTotal();
         return a.key < b.key;
     });
+    std::lock_guard<std::mutex> lock(snapshot_mutex);
+    snapshot.swap(list);
 }
 
 // File format (UTF-8): first line "date=YYYY-MM-DD", then one line per program:

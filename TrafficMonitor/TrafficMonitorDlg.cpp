@@ -825,7 +825,7 @@ void CTrafficMonitorDlg::UpdateNotifyIconTip()
 
 void CTrafficMonitorDlg::RecordTraffic(unsigned __int64 received, unsigned __int64 sent)
 {
-    std::lock_guard<std::mutex> lock(m_history_mutex);
+    std::unique_lock<std::mutex> lock(m_history_mutex);
     SYSTEMTIME now{};
     GetLocalTime(&now);
     const auto& date = m_history_traffic.GetTodayTraffic();
@@ -845,17 +845,54 @@ void CTrafficMonitorDlg::RecordTraffic(unsigned __int64 received, unsigned __int
     // Persist even low-traffic days. A failed replace leaves the last good file intact.
     if (rollover || (m_monitor_time_cnt % GetMonitorTimerCount(30) == 0 && today.kBytes() != m_saved_kbytes))
     {
-        if (m_history_traffic.Save())
-            m_saved_kbytes = today.kBytes();
+        // Write a copy, so that nothing waits for the disk while it needs the history
+        const unsigned __int64 kbytes = today.kBytes();
+        const CHistoryTrafficFile history = m_history_traffic;
+        lock.unlock();
+        if (SaveHistoryFile(history, false))
+            m_saved_kbytes = kbytes;
     }
+}
+
+bool CTrafficMonitorDlg::SaveHistoryFile(const CHistoryTrafficFile& history, bool always_backup)
+{
+    std::lock_guard<std::mutex> lock(m_history_save_mutex);
+    if (!history.Save())
+        return false;
+
+    // Back up once a day as well, not only at a clean exit: the program can run for weeks and then be ended by a
+    // crash or a power failure
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const int date = now.wYear * 10000 + now.wMonth * 100 + now.wDay;
+    if (always_backup || date != m_history_backup_date)
+    {
+        const std::wstring& path = theApp.m_history_traffic_path;
+        const std::wstring backup = path + L".bak";
+        const std::wstring temporary = backup + L".tmp";
+        if (CopyFileW(path.c_str(), temporary.c_str(), FALSE)
+            && MoveFileExW(temporary.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            m_history_backup_date = date;
+        else
+            DeleteFileW(temporary.c_str());
+    }
+    return true;
+}
+
+void CTrafficMonitorDlg::TrySaveHistory()
+{
+    std::unique_lock<std::mutex> save_lock(m_history_save_mutex, std::try_to_lock);
+    std::unique_lock<std::mutex> lock(m_history_mutex, std::try_to_lock);
+    if (save_lock.owns_lock() && lock.owns_lock())
+        m_history_traffic.Save();
 }
 
 void CTrafficMonitorDlg::SaveHistoryTrafficFull()
 {
-    std::lock_guard<std::mutex> lock(m_history_mutex);
-    const auto& path = theApp.m_history_traffic_path;
-    if (m_history_traffic.Save())
-        CopyFile(path.c_str(), (path + L".bak").c_str(), FALSE);
+    std::unique_lock<std::mutex> lock(m_history_mutex);
+    const CHistoryTrafficFile history = m_history_traffic;
+    lock.unlock();
+    SaveHistoryFile(history, true);
 }
 
 void CTrafficMonitorDlg::LoadHistoryTraffic()
@@ -970,14 +1007,11 @@ void CTrafficMonitorDlg::ApplySettings(COptionsDlg& optionsDlg)
     if (is_hardware_monitor_item_changed)
     {
         //如果关闭了硬件监控，则析构硬件监控类
-        if (theApp.m_general_data.hardware_monitor_item == 0)
+        //The monitor thread does this: it holds the lock while it reads the sensors (or while the library loads),
+        //and the UI thread must not wait for that
+        if (theApp.m_general_data.hardware_monitor_item == 0 || theApp.m_pMonitor != nullptr)
         {
-            CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
-            theApp.m_pMonitor.reset();
-        }
-        else if (theApp.m_pMonitor != nullptr)
-        {
-            theApp.UpdateOpenHardwareMonitorEnableState();
+            theApp.m_hardware_items_changed = true;
         }
         else if (IsTemperatureNeeded())
         {
@@ -1570,6 +1604,20 @@ void CTrafficMonitorDlg::DoMonitorAcquisition()
     theApp.m_total_memory = static_cast<int>(statex.ullTotalPhys / 1024);
 
 #ifndef WITHOUT_TEMPERATURE
+    //apply changed hardware monitoring settings (see ApplySettings)
+    if (theApp.m_hardware_items_changed.exchange(false))
+    {
+        if (theApp.m_general_data.hardware_monitor_item == 0)
+        {
+            CSingleLock sync(&theApp.m_minitor_lib_critical, TRUE);
+            theApp.m_pMonitor.reset();
+        }
+        else
+        {
+            theApp.UpdateOpenHardwareMonitorEnableState();
+        }
+    }
+
     //获取温度
     if (IsTemperatureNeeded() && theApp.m_pMonitor != nullptr)
     {
@@ -1718,11 +1766,16 @@ void CTrafficMonitorDlg::WatchForHangs(bool recovered)
 {
     RecoveryPolicy policy(recovered);
     const HANDLE stop = m_stop_watchdog.m_hObject;
-    while (WaitForSingleObject(stop, 10000) == WAIT_TIMEOUT)
+    ULONGLONG last_probe = GetTickCount64();
+    while (WaitForSingleObject(stop, RecoveryPolicy::PROBE_INTERVAL_MS) == WAIT_TIMEOUT)
     {
+        // GetTickCount64 includes the time the computer was asleep, the wait does not
+        if (GetTickCount64() - last_probe > 5 * RecoveryPolicy::PROBE_INTERVAL_MS)
+            policy.Resumed();
         DWORD_PTR result{};
         const bool responsive = ::SendMessageTimeout(m_notification_window, WM_NULL, 0, 0,
-            SMTO_ABORTIFHUNG | SMTO_BLOCK, 1500, &result) != 0;
+            SMTO_ABORTIFHUNG | SMTO_BLOCK, RecoveryPolicy::PROBE_TIMEOUT_MS, &result) != 0;
+        last_probe = GetTickCount64();
         const bool paused = m_ending_session || theApp.IsInstallingUpdate() ||
             IsDebuggerPresent() || GetSystemMetrics(SM_SHUTTINGDOWN);
         auto action = policy.Observe(responsive, m_completed_samples.load(), paused);
@@ -1743,6 +1796,8 @@ void CTrafficMonitorDlg::WatchForHangs(bool recovered)
             CCommon::WriteLog(action == RecoveryPolicy::Action::RestartUI
                 ? "Restarting after repeated UI timeouts." : "Restarting after monitoring stopped.",
                 theApp.m_log_path.c_str());
+            // If this hangs too, the new instance ends this process after 30 seconds
+            TrySaveHistory();
             TerminateProcess(GetCurrentProcess(), 0);
             return;
         }
@@ -1768,11 +1823,7 @@ void CTrafficMonitorDlg::ExitMonitorThread()
     if (WaitForSingleObject(m_threadExitEvent.m_hObject, 5000) != WAIT_OBJECT_0)
     {
         CCommon::WriteLog("Monitor worker timed out during exit.", theApp.m_log_path.c_str());
-        if (m_history_mutex.try_lock())
-        {
-            m_history_traffic.Save();
-            m_history_mutex.unlock();
-        }
+        TrySaveHistory();
         TerminateProcess(GetCurrentProcess(), 0);
     }
     m_monitor_started = false;
@@ -2234,7 +2285,10 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
             }
 
             m_tBarDlg->AdjustWindowPos();
-            m_tBarDlg->Invalidate(FALSE);
+            // New values are drawn when they arrive (OnMonitorInfoUpdated) and a moved window redraws itself, so once
+            // a second is enough here. Plugins can draw something that changes faster.
+            if (m_taskbar_timer_cnt % 10 == 0 || m_tBarDlg->HasPluginItems())
+                m_tBarDlg->Invalidate(FALSE);
         }
     }
 
@@ -3147,7 +3201,10 @@ afx_msg LRESULT CTrafficMonitorDlg::OnMonitorInfoUpdated(WPARAM wParam, LPARAM l
     }
     //更新任务栏窗口鼠标提示
     if (IsTaskbarWndValid())
+    {
         m_tBarDlg->UpdateToolTips();
+        m_tBarDlg->Invalidate(FALSE);
+    }
     return 0;
 }
 
