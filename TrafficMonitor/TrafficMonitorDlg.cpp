@@ -403,8 +403,11 @@ void CTrafficMonitorDlg::AutoSelect()
             }
         }
     }
-    m_connection_selected = selected;
-    m_connection_change_flag = true;
+    if (m_connection_selected != selected)
+    {
+        m_connection_selected = selected;
+        m_connection_change_flag = true;
+    }
 }
 
 void CTrafficMonitorDlg::RequestConnectionRefresh()
@@ -417,7 +420,7 @@ void CTrafficMonitorDlg::RequestConnectionRefresh()
     std::lock_guard<std::mutex> lock(m_network_mutex);
     m_requested_options = { theApp.m_cfg_data.m_auto_select, theApp.m_cfg_data.m_select_all,
         theApp.m_general_data.show_all_interface, theApp.m_general_data.connections_hide,
-        m_connection_name_preferd, m_requested_options.revision + 1 };
+        m_connection_name_preferd, theApp.m_general_data.monitor_time_span, m_requested_options.revision + 1 };
     m_sample_event.SetEvent();
 }
 
@@ -430,7 +433,7 @@ void CTrafficMonitorDlg::PublishConnections()
 
 void CTrafficMonitorDlg::ApplyConnectionView()
 {
-    if (m_menu_popuped)
+    if (m_menu_popuped || (IsTaskbarWndValid() && m_tBarDlg->IsMenuOpen()))
         return;
     {
         std::lock_guard<std::mutex> lock(m_network_mutex);
@@ -536,7 +539,8 @@ void CTrafficMonitorDlg::IniConnection()
     if (m_connection_selected < 0 || m_connection_selected >= m_connections.size())
         m_connection_selected = 0;
     // An empty or unmapped list is common while network drivers resume.
-    m_retry_due = (m_connections.empty() || GetConnectIfTable(m_connection_selected).dwIndex == 0)
+    m_retry_due = (m_connections.empty() || std::any_of(m_connections.begin(), m_connections.end(),
+        [](const NetWorkConection& adapter) { return adapter.index < 0; }))
         ? GetTickCount64() + 10000 : 0;
     m_restart_cnt++;    //记录初始化次数
     m_connection_change_flag = true;
@@ -819,8 +823,6 @@ void CTrafficMonitorDlg::UpdateNotifyIconTip()
         ::Shell_NotifyIcon(NIM_ADD, &m_ntIcon);
 }
 
-static int GetMonitorTimerCount(int second);
-
 void CTrafficMonitorDlg::RecordTraffic(unsigned __int64 received, unsigned __int64 sent)
 {
     std::lock_guard<std::mutex> lock(m_history_mutex);
@@ -955,7 +957,7 @@ void CTrafficMonitorDlg::ApplySettings(COptionsDlg& optionsDlg)
             MessageBox(CCommon::LoadText(IDS_SET_AUTO_RUN_FAILED_WARNING), NULL, MB_ICONWARNING | MB_OK);
     }
 
-    if (optionsDlg.m_tab3_dlg.IsShowAllInterfaceModified() || is_connections_hide_changed)
+    if (optionsDlg.m_tab3_dlg.IsShowAllInterfaceModified() || is_connections_hide_changed || optionsDlg.m_tab3_dlg.IsMonitorTimeSpanModified())
         RequestConnectionRefresh();
 
     if (optionsDlg.m_tab3_dlg.IsMonitorTimeSpanModified())      //如果监控时间间隔改变了，则重设定时器
@@ -1324,9 +1326,9 @@ HCURSOR CTrafficMonitorDlg::OnQueryDragIcon()
 }
 
 //计算指定秒数的时间内Monitor定时器会触发的次数
-static int GetMonitorTimerCount(int second)
+int CTrafficMonitorDlg::GetMonitorTimerCount(int second) const
 {
-    int count = second * 1000 / theApp.m_general_data.monitor_time_span;
+    int count = second * 1000 / m_network_options.sample_ms;
     if (count <= 0) count = 1;
     return count;
 }
@@ -1827,10 +1829,13 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
             m_first_start = false;
         }
 
-        if (!m_taskbar_wnd_pending && theApp.m_cfg_data.m_show_task_bar_wnd && !IsTaskbarWndValid())
+        const bool lost_taskbar = !IsTaskbarWndValid() || m_tBarDlg->LostTaskbar();
+        if (m_explorer_restarted || (!m_taskbar_wnd_pending && theApp.m_cfg_data.m_show_task_bar_wnd && lost_taskbar))
         {
+            m_explorer_restarted = false;
             CloseTaskBarWnd();
-            m_taskbar_wnd_pending = true;
+            m_insert_to_taskbar_cnt = 0;
+            m_taskbar_wnd_pending = theApp.m_cfg_data.m_show_task_bar_wnd;
             m_taskbar_wait_seconds = 0;
         }
 
@@ -2187,6 +2192,7 @@ void CTrafficMonitorDlg::OnTimer(UINT_PTR nIDEvent)
     {
         KillTimer(INIT_CONNECT_TIMER);
         RequestConnectionRefresh();
+        CCommon::WriteLog("Queued network refresh after resume.", theApp.m_log_path.c_str());
     }
 
     if (nIDEvent == TASKBAR_TIMER)
@@ -2835,20 +2841,9 @@ void CTrafficMonitorDlg::OnAppAbout()
 //当资源管理器重启时会触发此消息
 LRESULT CTrafficMonitorDlg::OnTaskBarCreated(WPARAM wParam, LPARAM lParam)
 {
-    if (m_tBarDlg != nullptr)
-        CloseTaskBarWnd();
-    if (theApp.m_general_data.show_notify_icon)
-    {
-        //重新添加通知栏图标
-        ::Shell_NotifyIcon(NIM_ADD, &m_ntIcon);
-    }
-    //资源管理器重新启动后，任务栏（特别是Windows11任务栏）的内容可能还没有加载完成，等待就绪后再打开任务栏窗口
-    if (theApp.m_cfg_data.m_show_task_bar_wnd && !m_first_start)
-    {
-        // Do not parent a new window to Explorer inside its broadcast.
-        m_taskbar_wait_seconds = 0;
-        m_taskbar_wnd_pending = true;
-    }
+    // Avoid calling back into Explorer from its own synchronous broadcast.
+    // The main timer will reattach the window and refresh the tray icon.
+    m_explorer_restarted = true;
     return LRESULT();
 }
 

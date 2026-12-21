@@ -91,7 +91,7 @@ protected:
 
     virtual void DoDataExchange(CDataExchange* pDX);    // DDX/DDV 支持
 
-    HWND m_hTaskbar;	//任务栏窗口句柄
+    HWND m_hTaskbar{};	//任务栏窗口句柄
     CRect m_rcTaskbar;  //任务栏的矩形区域
     CRect m_rect;		//当前窗口的矩形区域
     int m_window_width{};   //保存计算得到的窗口宽度
@@ -197,6 +197,8 @@ public:
     void SetToolTipsTopMost();			//设置鼠标提示置顶
     void UpdateToolTips();
 
+    bool IsMenuOpen() const { return m_menu_popuped; }
+    bool LostTaskbar() const { return m_hTaskbar && !::IsWindow(m_hTaskbar); }
     bool GetCannotInsertToTaskBar() const { return m_connot_insert_to_task_bar; }
     int GetErrorCode() const { return m_error_code; }
     bool IsTasksbarOnTopOrBottom() const { return m_taskbar_on_top_or_bottom; }

@@ -67,6 +67,7 @@ protected:
         bool auto_select{}, select_all{}, show_all{};
         StringSet hidden;
         string preferred;
+        int sample_ms{ 1000 };
         unsigned revision{};
     };
     struct ConnectionView
@@ -84,6 +85,7 @@ protected:
     void ApplyConnectionView();
     bool ReadInterfaceTable(bool& rebuild);
     void AcquireNetworkData();
+    int GetMonitorTimerCount(int seconds) const;
     vector<NetWorkConection> m_connections;
     vector<BYTE> m_table_buffer;
     MIB_IFTABLE* m_pIfTable{};
@@ -103,6 +105,7 @@ protected:
     bool m_get_disk_usage_by_pdh{};
 
     bool m_first_start{ true };     //初始时为true，在定时器第一次启动后置为flase
+    bool m_explorer_restarted{};
     bool m_taskbar_wnd_pending{ false };    //任务栏窗口等待资源管理器任务栏就绪后再打开
     int m_taskbar_wait_seconds{ 0 };        //已等待任务栏就绪的秒数
     bool m_taskbar_created_for_win11{ false };  //当前任务栏窗口是否按Windows11任务栏创建
